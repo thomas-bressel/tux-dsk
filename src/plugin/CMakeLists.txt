@@ -27,6 +27,8 @@ add_library(tuxdsk_ui STATIC
     hostfiles.cpp
     hostfiles.h
     controls.h
+    contrast.cpp
+    contrast.h
     icons.cpp
     icons.h
 )

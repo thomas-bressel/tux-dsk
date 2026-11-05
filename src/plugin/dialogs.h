@@ -24,9 +24,9 @@ class AddressBox;
 
 // The windows of the manager that ask something before a thing is done.
 
-// ManageDsk's "import file" window, shown for each file added when the
-// import is the user's choice: whether the file has a header, and what it
-// is to be on the disc, an ASCII file or a binary with its two addresses.
+// What a file of the computer is to be on the disc, asked for each file
+// added when the window is set to ask: whether it has a header, and
+// whether it goes as an ASCII file or as a binary, with its two addresses.
 class ImportDialog : public QDialog {
     Q_OBJECT
 
@@ -44,14 +44,14 @@ private:
     AddressBox* entry_ = nullptr;
 };
 
-// ManageDsk's "information about a file": its name, user and size, and what
-// can be changed of it there: its type, where it loads and is entered, and
+// The properties of a file: its name, user and size, and what can be
+// changed of it there: its type, where it loads and where it starts, and
 // its two attributes.
-class FileInfoDialog : public QDialog {
+class PropertiesDialog : public QDialog {
     Q_OBJECT
 
 public:
-    explicit FileInfoDialog(const tuxdsk::DiscFile& file, QWidget* parent = nullptr);
+    explicit PropertiesDialog(const tuxdsk::DiscFile& file, QWidget* parent = nullptr);
 
     tuxdsk::FileType type() const;
     int loadAddress() const;

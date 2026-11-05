@@ -4,10 +4,10 @@
 <context>
     <name>tuxdsk::DiscFilesDialog</name>
     <message numerus="yes">
-        <source>%n file(s) chosen, %1 Kb</source>
+        <source>%n file(s) chosen, %1 KB</source>
         <translation>
-            <numerusform>%n file chosen, %1 Kb</numerusform>
-            <numerusform>%n files chosen, %1 Kb</numerusform>
+            <numerusform>%n file chosen, %1 KB</numerusform>
+            <numerusform>%n files chosen, %1 KB</numerusform>
         </translation>
     </message>
 </context>
@@ -48,14 +48,11 @@
             <numerusform>%n files exported to %1.</numerusform>
         </translation>
     </message>
-</context>
-<context>
-    <name>tuxdsk::FileInfoDialog</name>
     <message numerus="yes">
-        <source>%1 (%2), %n record(s)</source>
+        <source>%n track(s)</source>
         <translation>
-            <numerusform>%1 (%2), %n record</numerusform>
-            <numerusform>%1 (%2), %n records</numerusform>
+            <numerusform>%n track</numerusform>
+            <numerusform>%n tracks</numerusform>
         </translation>
     </message>
 </context>
@@ -66,6 +63,16 @@
         <translation>
             <numerusform>%n file copied to %1.</numerusform>
             <numerusform>%n files copied to %1.</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>tuxdsk::PropertiesDialog</name>
+    <message numerus="yes">
+        <source>User %1 · %2 (%3) · %n record(s)</source>
+        <translation>
+            <numerusform>User %1 · %2 (%3) · %n record</numerusform>
+            <numerusform>User %1 · %2 (%3) · %n records</numerusform>
         </translation>
     </message>
 </context>

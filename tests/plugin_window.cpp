@@ -10,6 +10,7 @@
 //   plugin_window [prefix]   also saves a picture of the window as
 //                            <prefix>tuxdsk_plugin.png
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
@@ -17,7 +18,8 @@
 #include <QFile>
 #include <QLabel>
 #include <QPluginLoader>
-#include <QPushButton>
+#include <QProgressBar>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -93,7 +95,7 @@ Run runOnce(const QString& language, const QString& folder, const QString& prefi
 
         // No disc yet: the drives' buttons wait for one.
         QWidget* disc = window ? window->findChild<QWidget*>("pnDiscA") : nullptr;
-        auto* insertA = disc ? disc->findChild<QPushButton*>("bInsertA") : nullptr;
+        auto* insertA = disc ? disc->findChild<QAbstractButton*>("bInsertA") : nullptr;
         auto* title = disc ? disc->findChild<QLabel*>("lTitle") : nullptr;
         CHECK(insertA && !insertA->isEnabled());
         run.disc = title ? title->text() : QString();
@@ -129,10 +131,14 @@ Run runOnce(const QString& language, const QString& folder, const QString& prefi
             CHECK(files && files->topLevelItemCount() == 1);
             if (files && files->topLevelItemCount() == 1) {
                 const QTreeWidgetItem* file = files->topLevelItem(0);
-                CHECK(file->text(0) == "SPRITE.SPR" && file->text(4) == "BINARY" && file->text(5) == "1 Kb");
-                CHECK(file->text(6) == "&4000" && file->isSelected());
+                CHECK(file->text(0) == "SPRITE.SPR" && file->text(1) == "Binary" && file->text(2) == "1 KB");
+                CHECK(file->text(3) == "&4000" && file->isSelected());
             }
-            CHECK(title && title->text() == "New disc* - Inside DSK file (used Kb/free Kb: 1/186) - DATA format, 42 tracks");
+            CHECK(title && title->text() == "New disc");
+            auto* space = disc ? disc->findChild<QProgressBar*>("pbSpace") : nullptr;
+            CHECK(space && space->format() == "1 KB used, 186 KB free");
+            auto* unsaved = disc ? disc->findChild<QLabel*>("lUnsaved") : nullptr;
+            CHECK(unsaved && !unsaved->isHidden());
             CHECK(insertA && insertA->isEnabled());
             if (!prefix.isEmpty()) {
                 QTest::qWait(50);
@@ -180,7 +186,7 @@ Run runOnce(const QString& language, const QString& folder, const QString& prefi
         CHECK(managerWindow() == nullptr);
     }
     // Its translation is gone with it.
-    CHECK(QCoreApplication::translate("tuxdsk::ManagerWindow", "TuxDSK – Disc Manager") == QString::fromUtf8("TuxDSK – Disc Manager"));
+    CHECK(QCoreApplication::translate("tuxdsk::ManagerWindow", "TuxDSK %1 – Disc Manager") == QString::fromUtf8("TuxDSK %1 – Disc Manager"));
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK(loader.unload());
     return run;
@@ -198,15 +204,16 @@ int main(int argc, char* argv[])
     const Run english = runOnce("en", folder.path(), prefix);
     CHECK(english.entry == QString::fromUtf8("TuxDSK – &Disc Manager..."));
     CHECK(english.tilesEntry == "Copy to &TuxDSK's Disc...");
-    CHECK(english.title == QString::fromUtf8("TuxDSK – Disc Manager"));
-    CHECK(english.disc.startsWith("No DSK loaded"));
+    // Its title says its version.
+    CHECK(QRegularExpression(QString::fromUtf8("^TuxDSK \\d+\\.\\d+\\.\\d+ – Disc Manager$")).match(english.title).hasMatch());
+    CHECK(english.disc == "No disc");
 
     // In French: TuxAPE's language, TuxDSK's own translation.
     const Run french = runOnce("fr", folder.path(), QString());
     CHECK(french.entry == QString::fromUtf8("TuxDSK – &Gestionnaire de disquettes..."));
     CHECK(french.tilesEntry == QString::fromUtf8("Copier sur la disquette de &TuxDSK..."));
-    CHECK(french.title == QString::fromUtf8("TuxDSK – Gestionnaire de disquettes"));
-    CHECK(french.disc.startsWith(QString::fromUtf8("Pas de DSK chargé")));
+    CHECK(QRegularExpression(QString::fromUtf8("^TuxDSK \\d+\\.\\d+\\.\\d+ – Gestionnaire de disquettes$")).match(french.title).hasMatch());
+    CHECK(french.disc == QString::fromUtf8("Pas de disquette"));
 
     // A language TuxDSK has no translation for: English.
     const Run other = runOnce("xx", folder.path(), QString());

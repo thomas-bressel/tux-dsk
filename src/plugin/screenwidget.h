@@ -13,8 +13,7 @@ namespace tuxdsk {
 
 // A picture of the CPC as the viewer shows it: the pens of a ScreenPicture
 // in the colours of sixteen inks, each line drawn twice as the monitor
-// draws it, and the inks under it, each a button that changes its colour:
-// ManageDsk's "colour selection".
+// draws it, and the inks under it, each a button that changes its colour.
 class ScreenWidget : public QWidget {
     Q_OBJECT
 

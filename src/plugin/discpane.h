@@ -10,10 +10,14 @@
 
 #include "disc/disc.h"
 #include "disc/transfer.h"
+#include "icons.h"
 
-class QCheckBox;
+class QAction;
+class QKeySequence;
 class QLabel;
-class QPushButton;
+class QProgressBar;
+class QStackedWidget;
+class QToolBar;
 class QTreeWidget;
 namespace tuxape {
 class PluginHost;
@@ -31,20 +35,28 @@ struct ManagerOptions {
 
     int importMode = Ask;       // what a file added is taken for
     bool exportHeader = true;   // a file exported keeps its header
-    bool cleanHeaders = false;  // ManageDsk's "auto clean-up" of headers, both ways
+    bool cleanHeaders = false;  // the bytes AMSDOS does not use in a header made 0, both ways
     bool moreTracks = false;    // files may go past a 42nd track
 
     int blocks() const { return moreTracks ? tuxdsk::kAllBlocks : tuxdsk::kWindowBlocks; }
 };
 
-// One of the manager's two discs: ManageDsk's list of the files of a disc,
-// with the buttons that work on the disc and on the files chosen in the
-// list. The disc is read from, and saved to, a .DSK file or an .HFE one.
+// One of the window's two discs: the files of a disc, and all that is done
+// with them and with the disc. The disc is read from, and saved to, a .DSK
+// file or an .HFE one.
 //
-// The list has a line a file: its name, user, attributes, type, size and
-// the addresses of its header; files that were erased and can still be
-// brought back are in red, with user 229. "Show Directory" lists the 64
-// entries of the directory as they are instead.
+// Along the top, a bar of pictograms, in four groups: the disc (new, open,
+// save, save as), its files (add, import from another disc, export), the
+// files chosen (view, properties, rename, delete), and TuxAPE (drives A:
+// and B:, run); then how the disc is shown (the directory's entries,
+// hexadecimal, the sectors). Each is an action, with its text, its key and
+// its explanation, which the list's menu offers too. Under the bar, the
+// disc's name, what it is, and how full it is.
+//
+// The list has a line a file: its name, type, size, the addresses of its
+// header, its user and its attributes; files that were erased and can
+// still be brought back are in red, and say so. With no disc, the list
+// gives way to a page that says how to have one.
 //
 // What a button does by asking (a file's name, a confirmation) is also
 // there as a function that is told: the windows' tests use those.
@@ -111,7 +123,7 @@ public:
     int exportFiles(const std::vector<tuxdsk::DiscFile>& files, const QString& folder);
     bool renameFile(const tuxdsk::DiscFile& file, const QString& name, int user);
     void eraseFile(const tuxdsk::DiscFile& file, bool forGood);
-    // What "information about a file" changes.
+    // What the properties of a file change.
     bool changeFile(const tuxdsk::DiscFile& file, tuxdsk::FileType type, int loadAddress, int entryAddress,
                     bool readOnly, bool hidden);
     ViewerDialog* viewFile(const tuxdsk::DiscFile& file);
@@ -129,9 +141,12 @@ public:
     void chooseExport();
     void renameSelected();
     void deleteSelected();
-    void showInformation();
+    void showProperties();
     void viewSelected();
     void runSelected();
+
+    // A file's type as the windows name it.
+    static QString typeText(tuxdsk::FileType type);
 
 signals:
     // What was just done, for the line along the bottom of the window.
@@ -153,27 +168,38 @@ private:
     bool modified_ = false;
     std::vector<tuxdsk::DiscFile> files_;  // those of the list, in its order
 
+    QToolBar* tools_ = nullptr;
     QLabel* title_ = nullptr;
+    QLabel* unsaved_ = nullptr;
+    QLabel* details_ = nullptr;
+    QProgressBar* space_ = nullptr;
+    QStackedWidget* pages_ = nullptr;
     QTreeWidget* list_ = nullptr;
-    QCheckBox* showDirectory_ = nullptr;
-    QCheckBox* hexadecimal_ = nullptr;
-    QPushButton* save_ = nullptr;
-    QPushButton* saveAs_ = nullptr;
-    QPushButton* add_ = nullptr;
-    QPushButton* importDisc_ = nullptr;
-    QPushButton* export_ = nullptr;
-    QPushButton* rename_ = nullptr;
-    QPushButton* delete_ = nullptr;
-    QPushButton* info_ = nullptr;
-    QPushButton* view_ = nullptr;
-    QPushButton* sectors_ = nullptr;
-    QPushButton* insertA_ = nullptr;
-    QPushButton* insertB_ = nullptr;
-    QPushButton* run_ = nullptr;
+    QAction* new_ = nullptr;
+    QAction* open_ = nullptr;
+    QAction* save_ = nullptr;
+    QAction* saveAs_ = nullptr;
+    QAction* add_ = nullptr;
+    QAction* importDisc_ = nullptr;
+    QAction* export_ = nullptr;
+    QAction* view_ = nullptr;
+    QAction* properties_ = nullptr;
+    QAction* rename_ = nullptr;
+    QAction* delete_ = nullptr;
+    QAction* driveA_ = nullptr;
+    QAction* driveB_ = nullptr;
+    QAction* run_ = nullptr;
+    QAction* directory_ = nullptr;
+    QAction* hexadecimal_ = nullptr;
+    QAction* sectors_ = nullptr;
 
+    QAction* makeAction(Icon icon, const QString& text, const QString& explanation, const QKeySequence& key,
+                        const char* buttonName, bool toggle = false);
+    QWidget* createEmptyPage();
     void setDisc(tuxdsk::CpcDisc disc, const QString& path, bool modified);
     void touched(const QString& said);
     void refresh();
+    void showHeading();
     void listFiles();
     void listDirectory();
     void updateButtons();

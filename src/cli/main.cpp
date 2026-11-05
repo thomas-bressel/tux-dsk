@@ -1,4 +1,4 @@
-// tuxdsk: ManageDsk's command line, done with TuxDSK's discs. The line is
+// tuxdsk: TuxDSK's discs from a terminal. The line is
 // read, and what it asks for is done, one command after the other
 // (commands.h).
 
@@ -13,7 +13,7 @@ int main(int argc, char* argv[])
     using namespace tuxdsk::cli;
     const std::vector<std::string> arguments(argv + 1, argv + argc);
     const ParsedLine line = parseCommandLine(arguments);
-    // ManageDsk shows its window when it is given nothing; this has none.
+    // Given nothing, it says what it takes.
     if (line.usageAsked || arguments.empty()) {
         std::fputs(usageText().c_str(), stdout);
         return kStatusDone;

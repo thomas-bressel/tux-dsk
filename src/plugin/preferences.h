@@ -24,7 +24,7 @@ public:
     QString fileFolder() const { return text("Folders/Files"); }
     void setFileFolder(const QString& folder) { set("Folders/Files", folder); }
 
-    // ManageDsk's choices: what a file added is taken for (0 asks, 1 is
+    // The window's settings: what a file added is taken for (0 asks, 1 is
     // ASCII, 2 binary), whether a file exported keeps its header, the
     // clean-up of headers, more than 42 tracks, and the second disc.
     int importMode() const { return value("Manager/Import", 0).toInt(); }

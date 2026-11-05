@@ -5,12 +5,13 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
-#include <QPushButton>
+#include <QToolButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
 #include "controls.h"
+#include "icons.h"
 #include "view/text.h"
 
 namespace tuxdsk {
@@ -29,7 +30,7 @@ SectorDialog::SectorDialog(const tuxdsk::CpcDisc& disc, const QString& name, QWi
     , disc_(disc)
 {
     setObjectName("SectorDialog");
-    setWindowTitle(tr("TuxDSK – Showing Sectors: %1").arg(name));
+    setWindowTitle(tr("TuxDSK – Sectors of %1").arg(name));
     const tuxdsk::DiscImage& image = disc_.image();
 
     track_ = new QSpinBox;
@@ -43,11 +44,23 @@ SectorDialog::SectorDialog(const tuxdsk::CpcDisc& disc, const QString& name, QWi
     sector_->setObjectName("cbSector");
     sector_->setFont(fixedFont());
     sector_->setMinimumContentsLength(6);
-    QPushButton* previous = pageButton(tr("< &Previous"), "bPrevious");
-    QPushButton* next = pageButton(tr("&Next >"), "bNext");
-    QPushButton* directory = pageButton(tr("Show &Directory"), "bDirectory");
+    const auto button = [](Icon picture, const QString& tip, const char* name) {
+        auto* made = new QToolButton;
+        made->setObjectName(name);
+        setIcon(made, picture);
+        made->setIconSize(QSize(20, 20));
+        made->setAutoRaise(true);
+        made->setToolTip(tip);
+        made->setAccessibleName(tip);
+        return made;
+    };
+    QToolButton* previous = button(Icon::Previous, tr("The sector before (Page Up)"), "bPrevious");
+    QToolButton* next = button(Icon::Next, tr("The next sector (Page Down)"), "bNext");
+    previous->setShortcut(QKeySequence(Qt::Key_PageUp));
+    next->setShortcut(QKeySequence(Qt::Key_PageDown));
+    QToolButton* directory = button(Icon::Directory, tr("Go to the directory's first sector"), "bDirectory");
     directory->setEnabled(disc_.hasDirectory());
-    detailed_ = new QCheckBox(tr("Detailed &informations"));
+    detailed_ = new QCheckBox(tr("&Details of the track and the sector"));
     detailed_->setObjectName("ckDetailed");
     details_ = new QLabel;
     details_->setObjectName("lDetails");
@@ -58,7 +71,6 @@ SectorDialog::SectorDialog(const tuxdsk::CpcDisc& disc, const QString& name, QWi
     text_->setReadOnly(true);
     text_->setFont(fixedFont());
     text_->setLineWrapMode(QPlainTextEdit::NoWrap);
-    QPushButton* close = pageButton(tr("Close"), "bClose");
 
     connect(track_, &QSpinBox::valueChanged, this, [this] {
         listSectors();
@@ -70,39 +82,38 @@ SectorDialog::SectorDialog(const tuxdsk::CpcDisc& disc, const QString& name, QWi
     });
     connect(sector_, &QComboBox::currentIndexChanged, this, &SectorDialog::show_);
     connect(detailed_, &QCheckBox::toggled, this, &SectorDialog::show_);
-    connect(previous, &QPushButton::clicked, this, [this] { step(-1); });
-    connect(next, &QPushButton::clicked, this, [this] { step(1); });
+    connect(previous, &QToolButton::clicked, this, [this] { step(-1); });
+    connect(next, &QToolButton::clicked, this, [this] { step(1); });
     // The directory: the first sector, by its number, of the first track
     // that is not kept for the system.
-    connect(directory, &QPushButton::clicked, this, [this] {
+    connect(directory, &QToolButton::clicked, this, [this] {
         const int reserved = disc_.format() == tuxdsk::DiscFormat::Vendor ? 2 : disc_.format() == tuxdsk::DiscFormat::Pcw ? 1 : 0;
         const tuxdsk::Track& track = disc_.image().track(reserved);
         for (size_t place = 0; place < track.sectors.size(); ++place)
             if (track.sectors[place].id == track.firstId())
                 showSector(reserved, 0, static_cast<int>(place));
     });
-    connect(close, &QPushButton::clicked, this, &QDialog::close);
 
     auto* top = new QHBoxLayout;
-    top->addWidget(new QLabel(tr("Track:")));
-    top->addWidget(track_);
-    top->addWidget(new QLabel(tr("Side:")));
-    top->addWidget(side_);
-    top->addWidget(new QLabel(tr("Sector:")));
-    top->addWidget(sector_);
+    const auto labelled = [&top](const QString& text, QWidget* field) {
+        auto* label = new QLabel(text);
+        label->setBuddy(field);
+        top->addWidget(label);
+        top->addWidget(field);
+    };
+    labelled(tr("&Track:"), track_);
+    labelled(tr("Si&de:"), side_);
+    labelled(tr("&Sector:"), sector_);
+    top->addSpacing(6);
     top->addWidget(previous);
     top->addWidget(next);
     top->addWidget(directory);
     top->addStretch(1);
     top->addWidget(detailed_);
-    auto* bottom = new QHBoxLayout;
-    bottom->addStretch(1);
-    bottom->addWidget(close);
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
     layout->addWidget(details_);
     layout->addWidget(text_, 1);
-    layout->addLayout(bottom);
     resize(760, 620);
 
     listSectors();
@@ -232,6 +243,13 @@ void SectorDialog::step(int by)
         }
     }
     showSector(track, side, place);
+}
+
+void SectorDialog::changeEvent(QEvent* event)
+{
+    QDialog::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange && detailed_)
+        refreshIcons(this);
 }
 
 }  // namespace tuxdsk

@@ -1,10 +1,10 @@
-# TuxDSK: ManageDsk's disc image manager for the Amstrad CPC, as a TuxAPE plugin
+# TuxDSK: the disc image manager of TuxAPE, for the Amstrad CPC's discs
 # (see PLUGINS.md at TuxAPE's root).
 cmake_minimum_required(VERSION 3.21)
 
 project(TuxDSK
-    VERSION 0.2.1
-    DESCRIPTION "Disc image manager for the Amstrad CPC: a plugin for TuxAPE, after ManageDsk"
+    VERSION 0.3.0
+    DESCRIPTION "Disc image manager for the Amstrad CPC: a plugin for TuxAPE"
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -40,7 +40,7 @@ endif()
 # The discs and what shows their files, without Qt: tested by themselves,
 # and what the command-line program is made of.
 add_subdirectory(src/engine)
-# tuxdsk: ManageDsk's command line.
+# tuxdsk: the command line.
 add_subdirectory(src/cli)
 # What TuxAPE loads: the windows, and the plugin's class.
 add_subdirectory(src/plugin)
@@ -55,7 +55,7 @@ tuxape_add_plugin(tuxdsk
     VERSION ${PROJECT_VERSION}
     AUTHOR "TuxAPE"
     LICENCE "MIT"
-    DESCRIPTION "Manages the files of Amstrad CPC disc images (.DSK, .HFE), as ManageDsk by Ludovic Deplanque (Demoniak) does: adds, exports, renames and deletes them, shows them as listings, screens or code, puts the disc in TuxAPE's drives, and takes the tiles of Find Graphics and the files of other plugins."
+    DESCRIPTION "The files of Amstrad CPC disc images (.DSK, .HFE): added, exported, renamed and deleted, copied from one disc to another, seen as listings, code, pictures or bytes. The disc goes in TuxAPE's drives, and takes the tiles of Find Graphics and the files of other plugins."
     API 4
     FILES LICENSE
     PROGRAMS tuxdsk_cli

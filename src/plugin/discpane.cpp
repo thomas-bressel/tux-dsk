@@ -1,23 +1,26 @@
 #include "discpane.h"
 
+#include <QAction>
 #include <QApplication>
-#include <QCheckBox>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
+#include <QProgressBar>
 #include <QPushButton>
-#include <QShortcut>
+#include <QStackedWidget>
+#include <QToolBar>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include "contrast.h"
 #include "controls.h"
 #include "dialogs.h"
 #include "disc/amsdos.h"
@@ -36,7 +39,7 @@ namespace {
 
 using prompts::Answer;
 
-enum Column { Name, User, ReadOnly, Hidden, Type, Size, Start, Entry, Columns };
+enum Column { Name, Type, Size, Load, Exec, User, Attributes, Columns };
 
 const int kFileRole = Qt::UserRole;
 
@@ -89,11 +92,12 @@ bool namesHfe(const QString& path)
     return QFileInfo(path).suffix().compare(QLatin1String("hfe"), Qt::CaseInsensitive) == 0;
 }
 
-// The colour of erased files: ManageDsk's red, one that reads on the look
-// in use, light or dark.
+// The colour of erased files: a red that reads as text on the list's
+// rows, light or dark. It is not all that tells them: they say "Erased".
 QColor erasedColour(const QPalette& palette)
 {
-    return palette.color(QPalette::Base).lightness() < 128 ? QColor("#FF8A80") : QColor("#B00020");
+    const QColor red = palette.color(QPalette::Base).lightness() < 128 ? QColor("#FF8A80") : QColor("#B00020");
+    return readable(readable(red, palette.color(QPalette::Base)), palette.color(QPalette::AlternateBase));
 }
 
 uint8_t typeByte(tuxdsk::FileType type)
@@ -106,6 +110,11 @@ uint8_t typeByte(tuxdsk::FileType type)
     }
 }
 
+QString noDisc()
+{
+    return DiscPane::tr("There is no disc: create one or open one first.");
+}
+
 }  // namespace
 
 DiscPane::DiscPane(tuxape::PluginHost* host, Preferences* preferences, const ManagerOptions* options, QWidget* parent)
@@ -116,12 +125,99 @@ DiscPane::DiscPane(tuxape::PluginHost* host, Preferences* preferences, const Man
 {
     setAcceptDrops(true);
 
+    // ---- The bar of pictograms ----
+    tools_ = new QToolBar;
+    tools_->setObjectName("tbDisc");
+    tools_->setIconSize(QSize(20, 20));
+    tools_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    new_ = makeAction(Icon::NewDisc, tr("&New Disc..."), tr("New disc"), QKeySequence::New, "bNew");
+    open_ = makeAction(Icon::OpenDisc, tr("&Open Disc..."), tr("Open a .DSK or .HFE disc"), QKeySequence::Open, "bOpen");
+    save_ = makeAction(Icon::SaveDisc, tr("&Save"), tr("Save the disc"), QKeySequence::Save, "bSave");
+    saveAs_ = makeAction(Icon::SaveDiscAs, tr("Save &As..."), tr("Save the disc as a .DSK or an .HFE file"),
+                         QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), "bSaveAs");
+    tools_->addSeparator();
+    add_ = makeAction(Icon::AddFiles, tr("&Add Files..."), tr("Add files from the computer"), QKeySequence(Qt::Key_Insert), "bAdd");
+    importDisc_ = makeAction(Icon::ImportDisc, tr("&Import from a Disc..."), tr("Import files from another .DSK or .HFE disc"),
+                             QKeySequence(Qt::SHIFT | Qt::Key_Insert), "bImportDisc");
+    export_ = makeAction(Icon::ExportFiles, tr("&Export..."), tr("Export the files chosen to the computer"),
+                         QKeySequence(Qt::CTRL | Qt::Key_E), "bExport");
+    tools_->addSeparator();
+    view_ = makeAction(Icon::ViewFile, tr("&View"), tr("View the file: listing, code, picture or bytes"),
+                       QKeySequence(Qt::Key_F3), "bView");
+    properties_ = makeAction(Icon::Properties, tr("&Properties..."), tr("Type, addresses and attributes of the file"),
+                             QKeySequence(Qt::ALT | Qt::Key_Return), "bProperties");
+    rename_ = makeAction(Icon::Rename, tr("&Rename..."), tr("Rename the files chosen, or change their user"),
+                         QKeySequence(Qt::Key_F2), "bRename");
+    delete_ = makeAction(Icon::Delete, tr("&Delete..."), tr("Delete the files chosen"), QKeySequence::Delete, "bDelete");
+    tools_->addSeparator();
+    driveA_ = makeAction(Icon::DriveA, tr("Put in Drive &A:"), tr("Put the disc in drive A: of TuxAPE's CPC"), {}, "bInsertA");
+    driveB_ = makeAction(Icon::DriveB, tr("Put in Drive &B:"), tr("Put the disc in drive B: of TuxAPE's CPC"), {}, "bInsertB");
+    run_ = makeAction(Icon::Run, tr("R&un in TuxAPE"), tr("Put the disc in drive A: and run the file chosen"),
+                      QKeySequence(Qt::CTRL | Qt::Key_R), "bRun");
+    // How the disc is shown, at the far end.
+    auto* spring = new QWidget;
+    spring->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    tools_->addWidget(spring);
+    directory_ = makeAction(Icon::Directory, tr("Directory &Entries"), tr("Show the 64 entries of the directory as they are"),
+                            {}, "bDirectory", true);
+    hexadecimal_ = makeAction(Icon::Hexadecimal, tr("&Hexadecimal"), tr("Show sizes and numbers in hexadecimal"), {},
+                              "bHexadecimal", true);
+    sectors_ = makeAction(Icon::Sectors, tr("Sec&tors..."), tr("Show the sectors of the disc, track by track"),
+                          QKeySequence(Qt::CTRL | Qt::Key_T), "bSectors");
+
+    connect(new_, &QAction::triggered, this, &DiscPane::chooseNew);
+    connect(open_, &QAction::triggered, this, &DiscPane::chooseOpen);
+    connect(save_, &QAction::triggered, this, &DiscPane::saveDisc);
+    connect(saveAs_, &QAction::triggered, this, &DiscPane::chooseSaveAs);
+    connect(add_, &QAction::triggered, this, &DiscPane::chooseAdd);
+    connect(importDisc_, &QAction::triggered, this, &DiscPane::chooseImportDisc);
+    connect(export_, &QAction::triggered, this, &DiscPane::chooseExport);
+    connect(view_, &QAction::triggered, this, &DiscPane::viewSelected);
+    connect(properties_, &QAction::triggered, this, &DiscPane::showProperties);
+    connect(rename_, &QAction::triggered, this, &DiscPane::renameSelected);
+    connect(delete_, &QAction::triggered, this, &DiscPane::deleteSelected);
+    connect(driveA_, &QAction::triggered, this, [this] { insertInDrive(0); });
+    connect(driveB_, &QAction::triggered, this, [this] { insertInDrive(1); });
+    connect(run_, &QAction::triggered, this, &DiscPane::runSelected);
+    connect(directory_, &QAction::toggled, this, &DiscPane::refresh);
+    connect(hexadecimal_, &QAction::toggled, this, &DiscPane::refresh);
+    connect(sectors_, &QAction::triggered, this, &DiscPane::showSectors);
+    // Without a TuxAPE, as when a test shows the window, there is no drive.
+    for (QAction* action : {driveA_, driveB_, run_})
+        action->setVisible(host_ != nullptr);
+
+    // ---- The heading: the disc's name, what it is, how full ----
     title_ = new QLabel;
     title_->setObjectName("lTitle");
     title_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    QFont bold = title_->font();
+    bold.setBold(true);
+    bold.setPointSizeF(bold.pointSizeF() * 1.15);
+    title_->setFont(bold);
+    unsaved_ = new QLabel(tr("Not saved"));
+    unsaved_->setObjectName("lUnsaved");
+    unsaved_->setFrameShape(QFrame::StyledPanel);
+    unsaved_->setContentsMargins(4, 0, 4, 0);
+    unsaved_->setToolTip(tr("The disc has changes that are only in this window: Save writes them to its file"));
+    details_ = new QLabel;
+    details_->setObjectName("lDetails");
+    details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     // However long what it says, the window stays the width it is.
-    title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    details_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    space_ = new QProgressBar;
+    space_->setObjectName("pbSpace");
+    space_->setFixedWidth(220);
+    space_->setTextVisible(true);
+    space_->setAlignment(Qt::AlignCenter);
+    auto* heading = new QHBoxLayout;
+    heading->setContentsMargins(4, 2, 4, 2);
+    heading->addWidget(title_);
+    heading->addWidget(unsaved_);
+    heading->addSpacing(8);
+    heading->addWidget(details_, 1);
+    heading->addWidget(space_);
 
+    // ---- The list, or the page shown without a disc ----
     list_ = new QTreeWidget;
     list_->setObjectName("lvFiles");
     list_->setRootIsDecorated(false);
@@ -130,90 +226,100 @@ DiscPane::DiscPane(tuxape::PluginHost* host, Preferences* preferences, const Man
     list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     list_->setFont(fixedFont());
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
+    list_->setAllColumnsShowFocus(true);
     connect(list_, &QTreeWidget::itemSelectionChanged, this, [this] {
         updateButtons();
         emit changed();
     });
-    // A double click on a file is ManageDsk's: what is known of it.
-    connect(list_, &QTreeWidget::itemDoubleClicked, this, &DiscPane::showInformation);
+    // A double click, or Return, shows what is in the file.
+    connect(list_, &QTreeWidget::itemActivated, this, &DiscPane::viewSelected);
     connect(list_, &QTreeWidget::customContextMenuRequested, this, &DiscPane::showMenu);
-    auto* deleteKey = new QShortcut(QKeySequence::Delete, list_);
-    deleteKey->setContext(Qt::WidgetShortcut);
-    connect(deleteKey, &QShortcut::activated, this, &DiscPane::deleteSelected);
-
-    add_ = pageButton(tr("&Add File(s)..."), "bAdd");
-    importDisc_ = pageButton(tr("Im&port from DSK..."), "bImportDisc");
-    importDisc_->setToolTip(tr("Puts on this disc files of another one, read from its .DSK or .HFE file"));
-    export_ = pageButton(tr("&Export File(s)..."), "bExport");
-    rename_ = pageButton(tr("&Rename File(s)..."), "bRename");
-    delete_ = pageButton(tr("&Delete File(s)..."), "bDelete");
-    info_ = pageButton(tr("&Information..."), "bInfo");
-    view_ = pageButton(tr("Show &File"), "bView");
-    sectors_ = pageButton(tr("Show Sec&tors"), "bSectors");
-    showDirectory_ = new QCheckBox(tr("Show Director&y"));
-    showDirectory_->setObjectName("ckDirectory");
-    showDirectory_->setToolTip(tr("The 64 entries of the directory as they are, instead of the files"));
-    hexadecimal_ = new QCheckBox(tr("&Hexadecimal display"));
-    hexadecimal_->setObjectName("ckHexadecimal");
-    QPushButton* create = pageButton(tr("&Create DSK..."), "bNew");
-    QPushButton* open = pageButton(tr("Read DS&K..."), "bOpen");
-    save_ = pageButton(tr("&Save DSK"), "bSave");
-    saveAs_ = pageButton(tr("Save As..."), "bSaveAs");
-    insertA_ = pageButton(tr("Insert in A:"), "bInsertA");
-    insertB_ = pageButton(tr("Insert in B:"), "bInsertB");
-    run_ = pageButton(tr("Run"), "bRun");
-    insertA_->setToolTip(tr("Puts the disc in drive A: of TuxAPE's CPC"));
-    insertB_->setToolTip(tr("Puts the disc in drive B: of TuxAPE's CPC"));
-    run_->setToolTip(tr("Puts the disc in drive A: of TuxAPE's CPC and runs the file chosen"));
-
-    connect(add_, &QPushButton::clicked, this, &DiscPane::chooseAdd);
-    connect(importDisc_, &QPushButton::clicked, this, &DiscPane::chooseImportDisc);
-    connect(export_, &QPushButton::clicked, this, &DiscPane::chooseExport);
-    connect(rename_, &QPushButton::clicked, this, &DiscPane::renameSelected);
-    connect(delete_, &QPushButton::clicked, this, &DiscPane::deleteSelected);
-    connect(info_, &QPushButton::clicked, this, &DiscPane::showInformation);
-    connect(view_, &QPushButton::clicked, this, &DiscPane::viewSelected);
-    connect(sectors_, &QPushButton::clicked, this, &DiscPane::showSectors);
-    connect(showDirectory_, &QCheckBox::toggled, this, &DiscPane::refresh);
-    connect(hexadecimal_, &QCheckBox::toggled, this, &DiscPane::refresh);
-    connect(create, &QPushButton::clicked, this, &DiscPane::chooseNew);
-    connect(open, &QPushButton::clicked, this, &DiscPane::chooseOpen);
-    connect(save_, &QPushButton::clicked, this, &DiscPane::saveDisc);
-    connect(saveAs_, &QPushButton::clicked, this, &DiscPane::chooseSaveAs);
-    connect(insertA_, &QPushButton::clicked, this, [this] { insertInDrive(0); });
-    connect(insertB_, &QPushButton::clicked, this, [this] { insertInDrive(1); });
-    connect(run_, &QPushButton::clicked, this, &DiscPane::runSelected);
-
-    auto* files = new QGridLayout;
-    files->addWidget(add_, 0, 0);
-    files->addWidget(export_, 0, 1);
-    files->addWidget(rename_, 0, 2);
-    files->addWidget(delete_, 0, 3);
-    files->addWidget(info_, 1, 0);
-    files->addWidget(view_, 1, 1);
-    files->addWidget(sectors_, 1, 2);
-    files->addWidget(importDisc_, 1, 3);
-    auto* shown = new QHBoxLayout;
-    shown->addWidget(showDirectory_);
-    shown->addWidget(hexadecimal_);
-    shown->addStretch(1);
-    auto* disc = new QGridLayout;
-    disc->addWidget(create, 0, 0);
-    disc->addWidget(open, 0, 1);
-    disc->addWidget(save_, 0, 2);
-    disc->addWidget(saveAs_, 0, 3);
-    disc->addWidget(insertA_, 1, 0);
-    disc->addWidget(insertB_, 1, 1);
-    disc->addWidget(run_, 1, 2);
+    pages_ = new QStackedWidget;
+    pages_->addWidget(createEmptyPage());
+    pages_->addWidget(list_);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(title_);
-    layout->addWidget(list_, 1);
-    layout->addLayout(files);
-    layout->addLayout(shown);
-    layout->addLayout(disc);
+    layout->setSpacing(2);
+    layout->addWidget(tools_);
+    layout->addLayout(heading);
+    layout->addWidget(pages_, 1);
     refresh();
+}
+
+QAction* DiscPane::makeAction(Icon icon, const QString& text, const QString& explanation, const QKeySequence& key,
+                              const char* buttonName, bool toggle)
+{
+    auto* action = new QAction(text, this);
+    // "bAdd" for the button, "acAdd" for the action.
+    action->setObjectName(QStringLiteral("ac") + QLatin1String(buttonName + 1));
+    setIcon(action, icon, toggle);
+    action->setCheckable(toggle);
+    // What the pictogram does, and its key: a bar of pictograms is learnt
+    // by its tips.
+    action->setToolTip(key.isEmpty() ? explanation
+                                     : tr("%1 (%2)").arg(explanation, key.toString(QKeySequence::NativeText)));
+    action->setStatusTip(explanation);
+    if (!key.isEmpty()) {
+        action->setShortcut(key);
+        // The keys work on the disc the user is in: each of the two has
+        // its own.
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        addAction(action);
+    }
+    tools_->addAction(action);
+    if (QWidget* button = tools_->widgetForAction(action)) {
+        button->setObjectName(buttonName);
+        button->setAccessibleName(QString(text).remove(QLatin1Char('&')).remove(QStringLiteral("...")));
+    }
+    return action;
+}
+
+QWidget* DiscPane::createEmptyPage()
+{
+    auto* page = new QWidget;
+    page->setObjectName("wNoDisc");
+    page->setAutoFillBackground(true);
+    page->setBackgroundRole(QPalette::Base);
+    auto* picture = new QLabel;
+    picture->setObjectName("lNoDiscPicture");
+    picture->setPixmap(discPicture(72, devicePixelRatioF()));
+    picture->setAlignment(Qt::AlignCenter);
+    auto* heading = new QLabel(tr("No disc"));
+    QFont font = heading->font();
+    font.setBold(true);
+    font.setPointSizeF(font.pointSizeF() * 1.4);
+    heading->setFont(font);
+    heading->setAlignment(Qt::AlignCenter);
+    auto* hint = new QLabel(tr("Create a new disc, or open a .DSK or .HFE file.\nA disc image dropped here is opened too."));
+    hint->setAlignment(Qt::AlignCenter);
+    hint->setWordWrap(true);
+    // The two ways to a disc, as buttons with their words: they are what
+    // the page is for.
+    const auto big = [](QAction* action, const char* name) {
+        auto* button = new QToolButton;
+        button->setObjectName(name);
+        button->setDefaultAction(action);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        button->setIconSize(QSize(20, 20));
+        button->setMinimumHeight(34);
+        return button;
+    };
+    auto* buttons = new QHBoxLayout;
+    buttons->addStretch(1);
+    buttons->addWidget(big(new_, "bEmptyNew"));
+    buttons->addSpacing(8);
+    buttons->addWidget(big(open_, "bEmptyOpen"));
+    buttons->addStretch(1);
+    auto* layout = new QVBoxLayout(page);
+    layout->addStretch(2);
+    layout->addWidget(picture);
+    layout->addWidget(heading);
+    layout->addWidget(hint);
+    layout->addSpacing(12);
+    layout->addLayout(buttons);
+    layout->addStretch(3);
+    return page;
 }
 
 QString DiscPane::name() const
@@ -221,6 +327,19 @@ QString DiscPane::name() const
     if (!disc_)
         return QString();
     return path_.isEmpty() ? tr("New disc") : QFileInfo(path_).fileName();
+}
+
+QString DiscPane::typeText(tuxdsk::FileType type)
+{
+    switch (type) {
+    case tuxdsk::FileType::Basic: return tr("BASIC");
+    case tuxdsk::FileType::ProtectedBasic: return tr("BASIC, protected");
+    case tuxdsk::FileType::Binary: return tr("Binary");
+    case tuxdsk::FileType::ProtectedBinary: return tr("Binary, protected");
+    case tuxdsk::FileType::Unknown: return tr("Unknown");
+    case tuxdsk::FileType::Ascii: return tr("ASCII");
+    }
+    return QString();
 }
 
 // ---- The disc --------------------------------------------------------------------
@@ -232,6 +351,7 @@ void DiscPane::setDisc(tuxdsk::CpcDisc disc, const QString& path, bool modified)
     modified_ = modified;
     refresh();
     emit changed();
+    list_->setFocus();
 }
 
 // The disc was changed: it is to be saved, and shown again.
@@ -253,7 +373,7 @@ bool DiscPane::openDisc(const QString& path)
 {
     const auto file = readHostFile(path);
     if (!file) {
-        prompts::problem(this, tr("Unable to read the file %1").arg(QDir::toNativeSeparators(path)));
+        prompts::problem(this, tr("%1 cannot be read.").arg(QDir::toNativeSeparators(path)));
         return false;
     }
     // A .DSK file or an .HFE one: what the file starts with says.
@@ -263,11 +383,15 @@ bool DiscPane::openDisc(const QString& path)
         prompts::problem(this, notADisc(path, reason));
         return false;
     }
-    // A disc whose sectors follow one another is slow on a real drive:
-    // ManageDsk offers to put them in a CPC's order.
+    // A disc whose sectors follow one another is slow on a real drive: the
+    // order a CPC formats them in is offered.
     bool interleaved = false;
     if (!image->interleaved()
-        && prompts::ask(this, {tr("TuxDSK – Read DSK"), tr("Sectors not interlaced.\nForce interlacing?"), false, QString()})
+        && prompts::ask(this, {tr("TuxDSK – Open Disc"),
+                               tr("The sectors of %1 follow one another on each track, which a real drive reads slowly.\n"
+                                  "Put them in the order a CPC formats them in?")
+                                   .arg(QFileInfo(path).fileName()),
+                               false, QString()})
                == Answer::Yes) {
         image->interleave();
         interleaved = true;
@@ -276,9 +400,9 @@ bool DiscPane::openDisc(const QString& path)
     if (preferences_)
         preferences_->setDiscFolder(QFileInfo(path).absolutePath());
     if (!disc_->hasDirectory())
-        prompts::problem(this, tr("File is not recognized as standard DSK (DATA or VENDOR): its files cannot be shown, its "
-                                  "sectors can."));
-    emit status(tr("%1 read.").arg(name()));
+        prompts::problem(this, tr("%1 is not a DATA, VENDOR or PCW disc: its files cannot be listed, but its sectors can be shown.")
+                                   .arg(name()));
+    emit status(tr("%1 opened.").arg(name()));
     return true;
 }
 
@@ -300,8 +424,8 @@ bool DiscPane::saveDiscAs(const QString& path)
         preferences_->setDiscFolder(QFileInfo(path).absolutePath());
     refresh();
     emit changed();
-    emit status(hfe ? tr("%1 saved as an HFE file, for a Gotek or an HxC drive on a real CPC").arg(name())
-                    : tr("%1 saved").arg(name()));
+    emit status(hfe ? tr("%1 saved as an HFE file, for a Gotek or an HxC drive on a real CPC.").arg(name())
+                    : tr("%1 saved.").arg(name()));
     return true;
 }
 
@@ -320,7 +444,8 @@ bool DiscPane::mayLeave()
 {
     if (!disc_ || !modified_)
         return true;
-    return prompts::ask(this, {tr("TuxDSK"), tr("Floppy %1 not saved. Confirm?").arg(name()), false, QString()})
+    return prompts::ask(this, {tr("TuxDSK"), tr("The changes made to %1 are not saved. Discard them?").arg(name()), false,
+                               QString()})
            == Answer::Yes;
 }
 
@@ -340,7 +465,7 @@ void DiscPane::exchange(DiscPane* other)
 std::vector<tuxdsk::DiscFile> DiscPane::selectedFiles() const
 {
     std::vector<tuxdsk::DiscFile> chosen;
-    if (showDirectory_->isChecked())
+    if (directory_->isChecked())
         return chosen;
     for (int row = 0; row < list_->topLevelItemCount(); ++row) {
         const QTreeWidgetItem* item = list_->topLevelItem(row);
@@ -354,7 +479,7 @@ std::vector<tuxdsk::DiscFile> DiscPane::selectedFiles() const
 void DiscPane::select(const QStringList& names)
 {
     list_->clearSelection();
-    if (showDirectory_->isChecked())
+    if (directory_->isChecked())
         return;
     for (int row = 0; row < list_->topLevelItemCount(); ++row) {
         QTreeWidgetItem* item = list_->topLevelItem(row);
@@ -374,19 +499,19 @@ bool DiscPane::tell(tuxdsk::AddResult result, const QString& name)
     case tuxdsk::AddResult::Done:
         return true;
     case tuxdsk::AddResult::BadName:
-        prompts::problem(this, tr("%1: no name of a CPC's directory can be made of this one.").arg(name));
+        prompts::problem(this, tr("%1: this name cannot be written in a CPC's directory.").arg(name));
         break;
     case tuxdsk::AddResult::Exists:
-        prompts::problem(this, tr("File %1 already exists.").arg(name));
+        prompts::problem(this, tr("%1 is already on the disc.").arg(name));
         break;
     case tuxdsk::AddResult::NoEntry:
-        prompts::problem(this, tr("No more entry in the directory!"));
+        prompts::problem(this, tr("The directory is full: a disc has 64 entries."));
         break;
     case tuxdsk::AddResult::NoSpace:
-        prompts::problem(this, tr("No more space on the floppy!"));
+        prompts::problem(this, tr("The disc is full."));
         break;
     case tuxdsk::AddResult::NoDisc:
-        prompts::problem(this, tr("This disc is not in the DATA, VENDOR or PCW format: files cannot be put on it."));
+        prompts::problem(this, tr("Files cannot be put on this disc: it is not a DATA, VENDOR or PCW disc."));
         break;
     }
     return false;
@@ -398,7 +523,7 @@ tuxdsk::AddResult DiscPane::addFile(const QString& path, const tuxdsk::ImportOpt
         return tuxdsk::AddResult::NoDisc;
     const auto file = readHostFile(path);
     if (!file) {
-        prompts::problem(this, tr("Unable to read the file %1").arg(QDir::toNativeSeparators(path)));
+        prompts::problem(this, tr("%1 cannot be read.").arg(QDir::toNativeSeparators(path)));
         return tuxdsk::AddResult::BadName;
     }
     const std::string name = tuxdsk::cpcName(QFileInfo(path).fileName().toStdString());
@@ -441,7 +566,7 @@ bool DiscPane::addBytes(const QString& name, const std::vector<uint8_t>& content
 void DiscPane::addFiles(const QStringList& paths)
 {
     if (!disc_) {
-        prompts::problem(this, tr("No DSK loaded."));
+        prompts::problem(this, noDisc());
         return;
     }
     if (preferences_ && !paths.isEmpty())
@@ -453,7 +578,7 @@ void DiscPane::addFiles(const QStringList& paths)
         const QString shown = QFileInfo(path).fileName();
         const auto file = readHostFile(path);
         if (!file) {
-            prompts::problem(this, tr("Unable to read the file %1").arg(QDir::toNativeSeparators(path)));
+            prompts::problem(this, tr("%1 cannot be read.").arg(QDir::toNativeSeparators(path)));
             continue;
         }
         const QString cpcName = QString::fromStdString(tuxdsk::cpcName(shown.toStdString()));
@@ -479,15 +604,17 @@ void DiscPane::addFiles(const QStringList& paths)
         options.cleanHeader = options_->cleanHeaders;
         // A header counts a file's bytes on 16 bits.
         if (options.kind == tuxdsk::ImportKind::Binary && !tuxdsk::hasAmsdosHeader(*file) && file->size() >= 0x10000
-            && prompts::ask(this, {tr("TuxDSK – Import File %1").arg(shown), tr("Size greater than 64Kb. Continue?"), false, QString()})
+            && prompts::ask(this, {tr("TuxDSK – Add %1").arg(shown),
+                                   tr("%1 is larger than 64 KB, more than an AMSDOS header can count. Add it all the same?").arg(shown),
+                                   false, QString()})
                    != Answer::Yes)
             continue;
 
         tuxdsk::AddResult result = addFile(path, options, replaceAll);
         if (result == tuxdsk::AddResult::Exists) {
-            const Answer answer = prompts::ask(
-                this, {tr("TuxDSK – Import File %1").arg(shown), tr("File %1 already exists. Replace?").arg(cpcName),
-                       at + 1 < paths.size(), QString()});
+            const Answer answer = prompts::ask(this, {tr("TuxDSK – Add %1").arg(shown),
+                                                      tr("%1 is already on the disc. Replace it?").arg(cpcName),
+                                                      at + 1 < paths.size(), QString()});
             if (answer == Answer::Cancel)
                 break;
             if (answer == Answer::No)
@@ -531,7 +658,7 @@ tuxdsk::AddResult DiscPane::putFile(const tuxdsk::DiscFile& file, const std::vec
 int DiscPane::putFiles(const tuxdsk::CpcDisc& from, const std::vector<tuxdsk::DiscFile>& files)
 {
     if (!disc_) {
-        prompts::problem(this, tr("No DSK loaded."));
+        prompts::problem(this, noDisc());
         return 0;
     }
     int put = 0;
@@ -541,10 +668,10 @@ int DiscPane::putFiles(const tuxdsk::CpcDisc& from, const std::vector<tuxdsk::Di
         const QString name = QString::fromStdString(file.name);
         const std::vector<uint8_t> records = from.read(file);
         tuxdsk::AddResult result = putFile(file, records, replaceAll);
-        // ManageDsk does not put a file twice on a disc: it asks.
+        // A file is not put twice on a disc: the user says which stays.
         if (result == tuxdsk::AddResult::Exists) {
-            const Answer answer =
-                prompts::ask(this, {tr("TuxDSK – Copy"), tr("File %1 already exists. Replace?").arg(name), at + 1 < files.size(), QString()});
+            const Answer answer = prompts::ask(this, {tr("TuxDSK – Copy"), tr("%1 is already on the disc. Replace it?").arg(name),
+                                                      at + 1 < files.size(), QString()});
             if (answer == Answer::Cancel)
                 break;
             if (answer == Answer::No)
@@ -552,12 +679,8 @@ int DiscPane::putFiles(const tuxdsk::CpcDisc& from, const std::vector<tuxdsk::Di
             replaceAll = answer == Answer::YesToAll;
             result = putFile(file, records, true);
         }
-        if (result == tuxdsk::AddResult::NoSpace) {
-            prompts::problem(this, tr("No more space on the floppy!"));
-            break;
-        }
-        if (result == tuxdsk::AddResult::NoEntry) {
-            prompts::problem(this, tr("No more entry in the directory!"));
+        if (result == tuxdsk::AddResult::NoSpace || result == tuxdsk::AddResult::NoEntry) {
+            tell(result, name);
             break;
         }
         if (result != tuxdsk::AddResult::Done) {
@@ -572,12 +695,12 @@ int DiscPane::putFiles(const tuxdsk::CpcDisc& from, const std::vector<tuxdsk::Di
 int DiscPane::importDisc(const QString& path)
 {
     if (!disc_) {
-        prompts::problem(this, tr("No DSK loaded."));
+        prompts::problem(this, noDisc());
         return 0;
     }
     const auto file = readHostFile(path);
     if (!file) {
-        prompts::problem(this, tr("Unable to read the file %1").arg(QDir::toNativeSeparators(path)));
+        prompts::problem(this, tr("%1 cannot be read.").arg(QDir::toNativeSeparators(path)));
         return 0;
     }
     tuxdsk::ImageError reason = tuxdsk::ImageError::None;
@@ -592,7 +715,7 @@ int DiscPane::importDisc(const QString& path)
     const tuxdsk::CpcDisc other(std::move(*image));
     const QString otherName = QFileInfo(path).fileName();
     if (!other.hasDirectory()) {
-        prompts::problem(this, tr("%1 is not recognized as standard DSK (DATA or VENDOR): it has no files to import.").arg(otherName));
+        prompts::problem(this, tr("%1 is not a DATA, VENDOR or PCW disc: there are no files to import from it.").arg(otherName));
         return 0;
     }
     const std::vector<tuxdsk::DiscFile> files = other.files();
@@ -635,7 +758,7 @@ int DiscPane::exportFiles(const std::vector<tuxdsk::DiscFile>& files, const QStr
         name.replace('/', '_');
         const QString path = QDir(folder).filePath(name);
         if (QFileInfo::exists(path) && !replaceAll) {
-            const Answer answer = prompts::ask(this, {tr("TuxDSK – Export File(s)"), tr("File %1 already exists. Replace?").arg(name),
+            const Answer answer = prompts::ask(this, {tr("TuxDSK – Export"), tr("%1 is already in this folder. Replace it?").arg(name),
                                                       at + 1 < files.size(), QString()});
             if (answer == Answer::Cancel)
                 break;
@@ -674,8 +797,8 @@ void DiscPane::eraseFile(const tuxdsk::DiscFile& file, bool forGood)
         return;
     // A file already erased can only be erased for good.
     disc_->erase(file, forGood || file.erased);
-    touched(forGood || file.erased ? tr("%1 permanently deleted.").arg(QString::fromStdString(file.name))
-                                   : tr("%1 deleted.").arg(QString::fromStdString(file.name)));
+    touched(forGood || file.erased ? tr("%1 deleted for good.").arg(QString::fromStdString(file.name))
+                                   : tr("%1 deleted: Rename can still bring it back.").arg(QString::fromStdString(file.name)));
 }
 
 bool DiscPane::changeFile(const tuxdsk::DiscFile& file, tuxdsk::FileType type, int loadAddress, int entryAddress,
@@ -744,7 +867,7 @@ bool DiscPane::insertInDrive(int drive)
         return false;
     // TuxAPE takes a disc from its file: what is in the list must be there.
     if ((path_.isEmpty() || modified_)
-        && (prompts::ask(this, {tr("TuxDSK"), tr("The disc is saved before it goes in the drive. Save it now?"), false, QString()})
+        && (prompts::ask(this, {tr("TuxDSK"), tr("TuxAPE reads a disc from its file: save %1 now?").arg(name()), false, QString()})
                 != Answer::Yes
             || !saveDisc()))
         return false;
@@ -781,7 +904,7 @@ void DiscPane::chooseOpen()
 {
     if (!mayLeave())
         return;
-    const QString path = QFileDialog::getOpenFileName(this, tr("Read DSK"), startFolder(true), discFilters());
+    const QString path = QFileDialog::getOpenFileName(this, tr("Open Disc"), startFolder(true), discFilters());
     if (!path.isEmpty())
         openDisc(path);
 }
@@ -794,7 +917,7 @@ void DiscPane::chooseSaveAs()
     // The two kinds of file are offered; the one the disc is in comes first.
     const QStringList kinds = namesHfe(path_) ? QStringList{hfeFilter(), dskFilter()} : QStringList{dskFilter(), hfeFilter()};
     QString kind;
-    const QString path = QFileDialog::getSaveFileName(this, tr("Save DSK"), suggested, kinds.join(QStringLiteral(";;")), &kind);
+    const QString path = QFileDialog::getSaveFileName(this, tr("Save Disc"), suggested, kinds.join(QStringLiteral(";;")), &kind);
     if (!path.isEmpty())
         saveDiscAs(savedPath(path, kind == hfeFilter()));
 }
@@ -812,10 +935,10 @@ QString DiscPane::savedPath(const QString& typed, bool hfe)
 void DiscPane::chooseAdd()
 {
     if (!disc_) {
-        prompts::problem(this, tr("No DSK loaded."));
+        prompts::problem(this, noDisc());
         return;
     }
-    const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Add File(s)"), startFolder(false), tr("All Files (*)"));
+    const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Add Files"), startFolder(false), tr("All Files (*)"));
     if (!paths.isEmpty())
         addFiles(paths);
 }
@@ -823,10 +946,10 @@ void DiscPane::chooseAdd()
 void DiscPane::chooseImportDisc()
 {
     if (!disc_) {
-        prompts::problem(this, tr("No DSK loaded."));
+        prompts::problem(this, noDisc());
         return;
     }
-    const QString path = QFileDialog::getOpenFileName(this, tr("Import from DSK"), startFolder(true), discFilters());
+    const QString path = QFileDialog::getOpenFileName(this, tr("Import from a Disc"), startFolder(true), discFilters());
     if (!path.isEmpty())
         importDisc(path);
 }
@@ -840,7 +963,7 @@ void DiscPane::chooseExport()
     // folder under their own.
     if (chosen.size() == 1) {
         const QString suggested = QDir(startFolder(false)).filePath(QString::fromStdString(chosen[0].name));
-        const QString path = QFileDialog::getSaveFileName(this, tr("Export File(s)"), suggested, tr("All Files (*)"));
+        const QString path = QFileDialog::getSaveFileName(this, tr("Export"), suggested, tr("All Files (*)"));
         if (path.isEmpty())
             return;
         if (preferences_)
@@ -848,7 +971,7 @@ void DiscPane::chooseExport()
         exportFile(chosen[0], path);
         return;
     }
-    const QString folder = QFileDialog::getExistingDirectory(this, tr("Export File(s)"), startFolder(false));
+    const QString folder = QFileDialog::getExistingDirectory(this, tr("Export"), startFolder(false));
     if (folder.isEmpty())
         return;
     if (preferences_)
@@ -878,12 +1001,10 @@ void DiscPane::deleteSelected()
     for (size_t at = 0; at < chosen.size(); ++at) {
         const tuxdsk::DiscFile& file = chosen[at];
         if (!all) {
-            const Answer answer =
-                prompts::ask(this,
-                             {tr("TuxDSK – Delete File(s)"),
-                              tr("Do you really want to delete this file?\n%1").arg(QString::fromStdString(file.name)),
-                              at + 1 < chosen.size(), tr("Permanently delete")},
-                             &forGood);
+            const Answer answer = prompts::ask(this,
+                                               {tr("TuxDSK – Delete"), tr("Delete %1?").arg(QString::fromStdString(file.name)),
+                                                at + 1 < chosen.size(), tr("Delete for good: it cannot be brought back")},
+                                               &forGood);
             if (answer == Answer::Cancel)
                 break;
             if (answer == Answer::No)
@@ -895,17 +1016,13 @@ void DiscPane::deleteSelected()
     }
 }
 
-void DiscPane::showInformation()
+void DiscPane::showProperties()
 {
     const std::vector<tuxdsk::DiscFile> chosen = selectedFiles();
     if (chosen.empty())
         return;
     const tuxdsk::DiscFile& file = chosen.front();
-    FileInfoDialog dialog(file, this);
-    // What was erased is shown, and is not to be changed where it lies.
-    if (file.erased)
-        if (QPushButton* validate = dialog.findChild<QPushButton*>("bValidate"))
-            validate->setEnabled(false);
+    PropertiesDialog dialog(file, this);
     if (dialog.exec() == QDialog::Accepted)
         changeFile(file, dialog.type(), dialog.loadAddress(), dialog.entryAddress(), dialog.readOnly(), dialog.hidden());
 }
@@ -927,22 +1044,20 @@ void DiscPane::runSelected()
 
 void DiscPane::showMenu(const QPoint& where)
 {
-    if (selectedFiles().empty())
-        return;
     QMenu menu(this);
-    const auto entry = [&menu, this](const QString& text, QPushButton* button, void (DiscPane::*what)()) {
-        QAction* action = menu.addAction(text, this, what);
-        action->setEnabled(button->isEnabled());
-    };
-    entry(tr("&Information..."), info_, &DiscPane::showInformation);
-    entry(tr("Show &File"), view_, &DiscPane::viewSelected);
-    menu.addSeparator();
-    entry(tr("&Export File(s)..."), export_, &DiscPane::chooseExport);
-    entry(tr("&Rename File(s)..."), rename_, &DiscPane::renameSelected);
-    entry(tr("&Delete File(s)..."), delete_, &DiscPane::deleteSelected);
-    if (host_) {
+    if (!disc_) {
+        menu.addActions({new_, open_});
+    } else if (selectedFiles().empty()) {
+        // On no file: what puts files on the disc.
+        menu.addActions({add_, importDisc_});
+    } else {
+        menu.addActions({view_, properties_});
         menu.addSeparator();
-        entry(tr("Run in TuxAPE"), run_, &DiscPane::runSelected);
+        menu.addActions({export_, rename_, delete_});
+        if (host_) {
+            menu.addSeparator();
+            menu.addAction(run_);
+        }
     }
     menu.exec(list_->viewport()->mapToGlobal(where));
 }
@@ -966,28 +1081,9 @@ void DiscPane::refresh()
     for (const tuxdsk::DiscFile& file : selectedFiles())
         chosen << key(file);
 
-    if (!disc_) {
-        title_->setText(tr("No DSK loaded: Create DSK makes an empty disc, Read DSK reads one."));
-    } else {
-        const tuxdsk::DiscImage& image = disc_->image();
-        // The disc's name, then what it is.
-        const bool twoSides = image.sides() > 1;
-        QString what;
-        if (!disc_->hasDirectory())
-            what = (twoSides ? tr("not a DATA, VENDOR or PCW disc, %1 tracks, two sides (the files are those of the first)")
-                             : tr("not a DATA, VENDOR or PCW disc, %1 tracks"))
-                       .arg(image.tracks());
-        else
-            what = (twoSides ? tr("Inside DSK file (used Kb/free Kb: %1/%2) - %3 format, %4 tracks, two sides (the files "
-                                  "are those of the first)")
-                             : tr("Inside DSK file (used Kb/free Kb: %1/%2) - %3 format, %4 tracks"))
-                       .arg(QString::number(disc_->usedBlocks()), QString::number(disc_->freeBlocks()),
-                            QLatin1String(tuxdsk::formatName(disc_->format())), QString::number(image.tracks()));
-        title_->setText(name() + (modified_ ? QStringLiteral("*") : QString()) + QStringLiteral(" - ") + what);
-        title_->setToolTip(path_.isEmpty() ? QString() : QDir::toNativeSeparators(path_));
-    }
-
-    if (showDirectory_->isChecked())
+    showHeading();
+    pages_->setCurrentIndex(disc_ ? 1 : 0);
+    if (directory_->isChecked())
         listDirectory();
     else
         listFiles();
@@ -1001,12 +1097,55 @@ void DiscPane::refresh()
     updateButtons();
 }
 
+// The disc's name; its format, its tracks and its sides; and how much of
+// it the files take.
+void DiscPane::showHeading()
+{
+    unsaved_->setVisible(disc_ && modified_);
+    // Without a disc the page under says so, larger.
+    title_->setVisible(disc_.has_value());
+    if (!disc_) {
+        title_->setText(tr("No disc"));
+        title_->setToolTip(QString());
+        details_->clear();
+        space_->hide();
+        return;
+    }
+    title_->setText(name());
+    title_->setToolTip(path_.isEmpty() ? tr("Not saved to a file yet") : QDir::toNativeSeparators(path_));
+    const tuxdsk::DiscImage& image = disc_->image();
+    QStringList what;
+    what << (disc_->hasDirectory() ? QString::fromLatin1(tuxdsk::formatName(disc_->format())) : tr("Unknown format"));
+    what << tr("%n track(s)", nullptr, image.tracks());
+    if (image.sides() > 1)
+        what << tr("two sides, the files of the first");
+    if (!disc_->hasDirectory())
+        what << tr("sectors only");
+    details_->setText(what.join(QStringLiteral(" · ")));
+    space_->setVisible(disc_->hasDirectory());
+    if (disc_->hasDirectory()) {
+        const int used = disc_->usedBlocks();
+        const int free = disc_->freeBlocks();
+        space_->setRange(0, std::max(used + free, 1));
+        space_->setValue(used);
+        space_->setFormat(tr("%1 KB used, %2 KB free").arg(used).arg(free));
+        space_->setToolTip(tr("A block is a kilobyte; the directory has %1 of its 64 entries in use")
+                               .arg([this] {
+                                   int inUse = 0;
+                                   for (const tuxdsk::DirEntry& entry : disc_->directory())
+                                       inUse += !entry.free();
+                                   return inUse;
+                               }()));
+    }
+}
+
 void DiscPane::listFiles()
 {
     list_->clear();
     list_->setColumnCount(Columns);
-    list_->setHeaderLabels({tr("File Name"), tr("User"), tr("Read only"), tr("Hidden"), tr("Type"), tr("Size"), tr("Start"),
-                            tr("Entry")});
+    list_->setHeaderLabels({tr("Name"), tr("Type"), tr("Size"), tr("Load"), tr("Exec"), tr("User"), tr("Attributes")});
+    list_->headerItem()->setToolTip(Load, tr("Where the file loads, as its AMSDOS header says"));
+    list_->headerItem()->setToolTip(Exec, tr("Where the file starts when it is run, as its AMSDOS header says"));
     files_ = disc_ ? disc_->files(true) : std::vector<tuxdsk::DiscFile>();
     const QColor red = erasedColour(palette());
     for (size_t index = 0; index < files_.size(); ++index) {
@@ -1014,18 +1153,24 @@ void DiscPane::listFiles()
         auto* item = new QTreeWidgetItem(list_);
         item->setData(0, kFileRole, static_cast<int>(index));
         item->setText(Name, QString::fromStdString(file.name));
-        item->setText(User, QString::number(file.user));
-        item->setText(ReadOnly, file.readOnly ? tr("Yes") : QString());
-        item->setText(Hidden, file.hidden ? tr("Yes") : QString());
-        item->setText(Type, QString::fromLatin1(tuxdsk::typeName(file.type)));
-        // In kilobytes, as ManageDsk and the CPC's CAT count; in bytes, as
-        // the header says, when the figures are hexadecimal.
-        item->setText(Size, hexadecimal_->isChecked() ? number(file.length) : tr("%1 Kb").arg(file.kilobytes()));
+        item->setText(Type, typeText(file.type));
+        // In kilobytes, as the CPC's CAT counts; in bytes, as the header
+        // says, when the figures are hexadecimal.
+        item->setText(Size, hexadecimal_->isChecked() ? number(file.length) : tr("%1 KB").arg(file.kilobytes()));
         if (file.hasHeader()) {
-            item->setText(Start, QStringLiteral("&%1").arg(file.loadAddress, 4, 16, QLatin1Char('0')).toUpper());
-            item->setText(Entry, QStringLiteral("&%1").arg(file.entryAddress, 4, 16, QLatin1Char('0')).toUpper());
+            item->setText(Load, QStringLiteral("&%1").arg(file.loadAddress, 4, 16, QLatin1Char('0')).toUpper());
+            item->setText(Exec, QStringLiteral("&%1").arg(file.entryAddress, 4, 16, QLatin1Char('0')).toUpper());
         }
-        for (const int column : {User, Size})
+        item->setText(User, QString::number(file.user));
+        QStringList attributes;
+        if (file.erased)
+            attributes << tr("Erased");
+        if (file.readOnly)
+            attributes << tr("Read-only");
+        if (file.hidden)
+            attributes << tr("Hidden");
+        item->setText(Attributes, attributes.join(QStringLiteral(", ")));
+        for (const int column : {Size, User})
             item->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
         if (file.erased) {
             for (int column = 0; column < Columns; ++column)
@@ -1040,7 +1185,7 @@ void DiscPane::listDirectory()
     list_->clear();
     files_.clear();
     list_->setColumnCount(6);
-    list_->setHeaderLabels({tr("Entry"), tr("File Name"), tr("User"), tr("Page"), tr("Records"), tr("Blocks")});
+    list_->setHeaderLabels({tr("Entry"), tr("Name"), tr("User"), tr("Extent"), tr("Records"), tr("Blocks")});
     if (!disc_ || !disc_->hasDirectory())
         return;
     const QColor red = erasedColour(palette());
@@ -1080,13 +1225,15 @@ void DiscPane::updateButtons()
     export_->setEnabled(some);
     rename_->setEnabled(some);
     delete_->setEnabled(some);
-    info_->setEnabled(some);
+    // What is erased is shown, and is not changed where it lies.
+    properties_->setEnabled(some && !chosen.front().erased);
     view_->setEnabled(some);
     sectors_->setEnabled(disc);
-    showDirectory_->setEnabled(files);
+    directory_->setEnabled(files);
+    hexadecimal_->setEnabled(disc);
     // TuxAPE's drives, when there is a TuxAPE.
-    insertA_->setEnabled(disc && host_);
-    insertB_->setEnabled(disc && host_);
+    driveA_->setEnabled(disc && host_);
+    driveB_->setEnabled(disc && host_);
     run_->setEnabled(some && host_ && !chosen.front().erased);
 }
 
@@ -1107,7 +1254,7 @@ void DiscPane::dropEvent(QDropEvent* event)
     if (paths.isEmpty())
         return;
     event->acceptProposedAction();
-    // A disc image is read; anything else is added to the disc.
+    // A disc image is opened; anything else is added to the disc.
     if (paths.size() == 1
         && (QFileInfo(paths.first()).suffix().compare(QLatin1String("dsk"), Qt::CaseInsensitive) == 0 || namesHfe(paths.first()))) {
         if (mayLeave())
@@ -1120,9 +1267,14 @@ void DiscPane::dropEvent(QDropEvent* event)
 void DiscPane::changeEvent(QEvent* event)
 {
     QWidget::changeEvent(event);
-    // The look has changed: the red of erased files is the new look's.
-    if (event->type() == QEvent::PaletteChange && run_)
+    // The look has changed: the pictograms and the red of erased files are
+    // drawn for the new one.
+    if (event->type() == QEvent::PaletteChange && sectors_) {
+        refreshIcons(this);
+        if (auto* picture = findChild<QLabel*>("lNoDiscPicture"))
+            picture->setPixmap(discPicture(72, devicePixelRatioF()));
         refresh();
+    }
 }
 
 }  // namespace tuxdsk

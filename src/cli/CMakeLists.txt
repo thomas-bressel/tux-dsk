@@ -1,4 +1,4 @@
-# The command-line program: ManageDsk's command line, TuxDSK's discs. It
+# The command-line program: TuxDSK's discs, from a terminal. It
 # needs nothing of Qt.
 #
 # Everything but main(), for the tests: the line read, and what it asks for

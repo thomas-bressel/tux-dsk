@@ -1,5 +1,5 @@
 // The manager's window, driven as a user drives it, less the windows that
-// ask for a file's name: a disc made, files added in ManageDsk's three
+// ask for a file's name: a disc made, files added in the three
 // import modes, renamed, erased and brought back, changed, exported with
 // and without their headers; the second disc, files copied across, the
 // discs compared and swapped; a disc saved and read, as a .DSK file and as
@@ -22,6 +22,7 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMimeData>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
@@ -97,6 +98,23 @@ QString title(DiscPane* pane)
     return child<QLabel>(pane, "lTitle")->text();
 }
 
+// What the heading says of the disc, after its name.
+QString details(DiscPane* pane)
+{
+    return child<QLabel>(pane, "lDetails")->text();
+}
+
+// How full the disc is, as its gauge says.
+QString space(DiscPane* pane)
+{
+    return child<QProgressBar>(pane, "pbSpace")->format();
+}
+
+bool unsaved(DiscPane* pane)
+{
+    return !child<QLabel>(pane, "lUnsaved")->isHidden();
+}
+
 // A line of the list, by the file's name; null if it has none.
 QTreeWidgetItem* line(DiscPane* pane, const QString& name)
 {
@@ -146,14 +164,14 @@ int main(int argc, char* argv[])
         DiscPane* second = window.pane(1);
 
         // ---- No disc yet ----
-        CHECK(!first->hasDisc() && title(first).startsWith("No DSK loaded"));
-        for (const char* name : {"bAdd", "bExport", "bRename", "bDelete", "bInfo", "bView", "bSectors", "bSave", "bSaveAs",
-                                 "bInsertA", "bInsertB", "bRun"})
-            CHECK(!child<QPushButton>(first, name)->isEnabled());
-        CHECK(child<QPushButton>(first, "bNew")->isEnabled() && child<QPushButton>(first, "bOpen")->isEnabled());
+        CHECK(!first->hasDisc() && title(first) == "No disc" && child<QWidget>(first, "wNoDisc")->isVisible());
+        for (const char* name : {"bAdd", "bImportDisc", "bExport", "bRename", "bDelete", "bProperties", "bView", "bSectors",
+                                 "bSave", "bSaveAs", "bInsertA", "bInsertB", "bRun"})
+            CHECK(!child<QAbstractButton>(first, name)->isEnabled());
+        CHECK(child<QAbstractButton>(first, "bNew")->isEnabled() && child<QAbstractButton>(first, "bOpen")->isEnabled());
         CHECK(!second->isVisible() && !window.twoDiscs());
         first->addFiles({gui::inputFile("code.bin")});
-        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "No DSK loaded.");
+        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "There is no disc: create one or open one first.");
 
         // ---- A disc made: the window that asks what it is to be ----
         gui::whenAsked([](QDialog* dialog) {
@@ -166,40 +184,41 @@ int main(int argc, char* argv[])
         first->chooseNew();
         CHECK(first->hasDisc() && !first->modified() && first->path().isEmpty());
         CHECK(first->disc()->image().tracks() == 40);
-        CHECK(title(first) == "New disc - Inside DSK file (used Kb/free Kb: 0/178) - DATA format, 40 tracks");
-        CHECK(child<QPushButton>(first, "bAdd")->isEnabled() && child<QPushButton>(first, "bSave")->isEnabled());
-        CHECK(!child<QPushButton>(first, "bExport")->isEnabled());
+        CHECK(title(first) == "New disc" && details(first) == QString::fromUtf8("DATA · 40 tracks") && !unsaved(first));
+        CHECK(space(first) == "0 KB used, 178 KB free" && !child<QWidget>(first, "wNoDisc")->isVisible());
+        CHECK(child<QAbstractButton>(first, "bAdd")->isEnabled() && child<QAbstractButton>(first, "bSave")->isEnabled());
+        CHECK(!child<QAbstractButton>(first, "bExport")->isEnabled());
         // Without a TuxAPE there is no drive to put it in.
-        CHECK(!child<QPushButton>(first, "bInsertA")->isEnabled());
+        CHECK(!child<QAbstractButton>(first, "bInsertA")->isEnabled());
         first->newDisc();
-        CHECK(first->disc()->image().tracks() == 42 && title(first).contains("0/187"));
+        CHECK(first->disc()->image().tracks() == 42 && space(first) == "0 KB used, 187 KB free");
 
         // ---- Files added: forced ASCII, forced binary ----
-        child<QRadioButton>(&window, "rbImportAscii")->click();
+        child<QAction>(&window, "acImportAscii")->trigger();
         CHECK_EQ(window.options().importMode, ManagerOptions::ForceAscii);
         first->addFiles({gui::inputFile("hello.bas"), gui::inputFile("withhdr.bin")});
-        CHECK(first->modified() && title(first).startsWith("New disc* - "));
+        CHECK(first->modified() && unsaved(first));
         CHECK_EQ(first->list()->topLevelItemCount(), 2);
         // As ASCII a file loses the header it came with.
         CHECK(file(first, "WITHHDR.BIN") && file(first, "WITHHDR.BIN")->type == tuxdsk::FileType::Ascii);
         CHECK(file(first, "WITHHDR.BIN") && file(first, "WITHHDR.BIN")->records == 3);
-        child<QRadioButton>(&window, "rbImportBinary")->click();
+        child<QAction>(&window, "acImportBinary")->trigger();
         first->addFiles({gui::inputFile("code.bin")});
         // As a binary one that has none is given one.
         auto added = file(first, "CODE.BIN");
         CHECK(added && added->type == tuxdsk::FileType::Binary && added->length == 300 && added->records == 4);
         QTreeWidgetItem* item = line(first, "CODE.BIN");
-        CHECK(item && item->text(1) == "0" && item->text(2).isEmpty() && item->text(4) == "BINARY");
-        CHECK(item && item->text(5) == "1 Kb" && item->text(6) == "&0000" && item->text(7) == "&0000");
-        CHECK(line(first, "HELLO.BAS") && line(first, "HELLO.BAS")->text(4) == "ASCII");
-        CHECK(line(first, "HELLO.BAS") && line(first, "HELLO.BAS")->text(6).isEmpty());
-        CHECK(title(first).contains("used Kb/free Kb: 3/184"));
+        CHECK(item && item->text(5) == "0" && item->text(6).isEmpty() && item->text(1) == "Binary");
+        CHECK(item && item->text(2) == "1 KB" && item->text(3) == "&0000" && item->text(4) == "&0000");
+        CHECK(line(first, "HELLO.BAS") && line(first, "HELLO.BAS")->text(1) == "ASCII");
+        CHECK(line(first, "HELLO.BAS") && line(first, "HELLO.BAS")->text(3).isEmpty());
+        CHECK(space(first) == "3 KB used, 184 KB free");
 
-        // ---- The user's choice: ManageDsk's import window, for each file ----
-        child<QRadioButton>(&window, "rbImportAsk")->click();
+        // ---- The user's choice: the window that asks, for each file ----
+        child<QAction>(&window, "acImportAsk")->trigger();
         gui::whenAsked([](QDialog* dialog) {
-            CHECK(dialog->objectName() == "ImportDialog" && dialog->windowTitle() == QString::fromUtf8("TuxDSK – Import File k17.dat"));
-            CHECK(child<QLabel>(dialog, "lHeader")->text() == "AMSDOS header not found.");
+            CHECK(dialog->objectName() == "ImportDialog" && dialog->windowTitle() == QString::fromUtf8("TuxDSK – Add k17.dat"));
+            CHECK(child<QLabel>(dialog, "lHeader")->text() == "It has no AMSDOS header.");
             // A file without a header is taken for an ASCII one.
             CHECK(child<QRadioButton>(dialog, "rbAscii")->isChecked());
             CHECK(!child<QSpinBox>(dialog, "sbStart")->isEnabled());
@@ -214,7 +233,7 @@ int main(int argc, char* argv[])
         CHECK(added && added->entryAddress == 0x4010 && added->length == 17000 && added->entries.size() == 2);
         // Cancel stops there: the files that follow are not asked about.
         gui::whenAsked([](QDialog* dialog) {
-            CHECK(child<QLabel>(dialog, "lHeader")->text() == "AMSDOS header found.");
+            CHECK(child<QLabel>(dialog, "lHeader")->text() == "It has an AMSDOS header.");
             CHECK(child<QRadioButton>(dialog, "rbBinary")->isChecked());
             CHECK_EQ(child<QSpinBox>(dialog, "sbStart")->value(), 0x8000);
             dialog->reject();
@@ -222,12 +241,12 @@ int main(int argc, char* argv[])
         first->addFiles({gui::inputFile("withhdr.bin"), gui::inputFile("noext")});
         CHECK_EQ(first->list()->topLevelItemCount(), 4);
 
-        // ---- A file the disc has: ManageDsk asks ----
-        child<QRadioButton>(&window, "rbImportBinary")->click();
+        // ---- A file the disc has: the user is asked ----
+        child<QAction>(&window, "acImportBinary")->trigger();
         gui::g_asked.clear();
         plan(Answer::No);
         first->addFiles({gui::inputFile("withhdr.bin")});
-        CHECK(gui::g_asked.size() == 1 && gui::g_asked.last() == "File WITHHDR.BIN already exists. Replace?");
+        CHECK(gui::g_asked.size() == 1 && gui::g_asked.last() == "WITHHDR.BIN is already on the disc. Replace it?");
         CHECK(file(first, "WITHHDR.BIN")->type == tuxdsk::FileType::Ascii);
         plan(Answer::Yes);
         first->addFiles({gui::inputFile("withhdr.bin")});
@@ -236,30 +255,30 @@ int main(int argc, char* argv[])
         CHECK_EQ(first->list()->topLevelItemCount(), 4);
         // The header as it came, rubbish and all: the clean-up is off.
         CHECK(first->disc()->read(*added)[0x1C] == 0xAA);
-        child<QCheckBox>(&window, "ckClean")->setChecked(true);
+        child<QAction>(&window, "acCleanHeaders")->setChecked(true);
         plan(Answer::Yes);
         first->addFiles({gui::inputFile("withhdr.bin")});
         added = file(first, "WITHHDR.BIN");
         CHECK(added && first->disc()->read(*added)[0x1C] == 0 && added->loadAddress == 0x8000);
-        child<QCheckBox>(&window, "ckClean")->setChecked(false);
+        child<QAction>(&window, "acCleanHeaders")->setChecked(false);
         CHECK(gui::g_answers.empty());
 
         // ---- Chosen in the list, the buttons work on it ----
         first->select({"CODE.BIN"});
         CHECK_EQ(first->selectedFiles().size(), 1);
-        for (const char* name : {"bExport", "bRename", "bDelete", "bInfo", "bView"})
-            CHECK(child<QPushButton>(first, name)->isEnabled());
+        for (const char* name : {"bExport", "bRename", "bDelete", "bProperties", "bView"})
+            CHECK(child<QAbstractButton>(first, name)->isEnabled());
 
         // ---- Exported: with its header, without, into a folder ----
         CHECK(first->exportFile(*file(first, "CODE.BIN"), folder.filePath("code_with.bin")));
         Bytes exported = gui::fileBytes(folder.filePath("code_with.bin"));
         CHECK_EQ(exported.size(), 428);
         CHECK(tuxdsk::hasAmsdosHeader(exported) && std::equal(code.begin(), code.end(), exported.begin() + 128));
-        child<QRadioButton>(&window, "rbExportPlain")->click();
+        child<QAction>(&window, "acExportHeader")->setChecked(false);
         CHECK(!window.options().exportHeader);
         CHECK(first->exportFile(*file(first, "CODE.BIN"), folder.filePath("code_plain.bin")));
         CHECK(gui::fileBytes(folder.filePath("code_plain.bin")) == code);
-        child<QRadioButton>(&window, "rbExportHeader")->click();
+        child<QAction>(&window, "acExportHeader")->setChecked(true);
         QDir().mkpath(folder.filePath("out"));
         first->select({"CODE.BIN", "HELLO.BAS", "K17.DAT"});
         CHECK_EQ(first->exportFiles(first->selectedFiles(), folder.filePath("out")), 3);
@@ -271,9 +290,9 @@ int main(int argc, char* argv[])
         plan(Answer::No);
         plan(Answer::YesToAll);
         CHECK_EQ(first->exportFiles(first->selectedFiles(), folder.filePath("out")), 2);
-        CHECK(gui::g_asked.size() == 2 && gui::g_asked.first() == "File HELLO.BAS already exists. Replace?");
+        CHECK(gui::g_asked.size() == 2 && gui::g_asked.first() == "HELLO.BAS is already in this folder. Replace it?");
 
-        // ---- Renamed: ManageDsk's window, a name and a user ----
+        // ---- Renamed: a name and a user ----
         first->select({"HELLO.BAS"});
         gui::whenAsked([](QDialog* dialog) {
             CHECK(dialog->objectName() == "RenameDialog");
@@ -284,11 +303,11 @@ int main(int argc, char* argv[])
         });
         first->renameSelected();
         CHECK(!file(first, "HELLO.BAS") && file(first, "SALUT.BAS", 5));
-        CHECK(line(first, "SALUT.BAS") && line(first, "SALUT.BAS")->text(1) == "5");
+        CHECK(line(first, "SALUT.BAS") && line(first, "SALUT.BAS")->text(5) == "5");
         // The name of another file is refused, and said.
         gui::g_told.clear();
         CHECK(!first->renameFile(*file(first, "SALUT.BAS", 5), "code.bin", 0));
-        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "File code.bin already exists.");
+        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "code.bin is already on the disc.");
         CHECK(first->renameFile(*file(first, "SALUT.BAS", 5), "HELLO.BAS", 0));
 
         // ---- Erased, in red, and brought back; then erased for good ----
@@ -296,16 +315,16 @@ int main(int argc, char* argv[])
         gui::g_asked.clear();
         plan(Answer::Yes);
         first->deleteSelected();
-        CHECK(gui::g_asked.size() == 1 && gui::g_asked.last() == "Do you really want to delete this file?\nHELLO.BAS");
+        CHECK(gui::g_asked.size() == 1 && gui::g_asked.last() == "Delete HELLO.BAS?");
         CHECK(!file(first, "HELLO.BAS"));
         item = line(first, "HELLO.BAS");
-        CHECK(item && item->text(1) == "229");
+        CHECK(item && item->text(5) == "229" && item->text(6) == "Erased");
         CHECK(item && line(first, "CODE.BIN") && item->foreground(0).color() != line(first, "CODE.BIN")->foreground(0).color());
         CHECK(item && item->foreground(0).color().red() > item->foreground(0).color().blue());
         CHECK_EQ(first->list()->topLevelItemCount(), 4);
         // Another user than 229 brings it back.
         CHECK(first->renameFile(*file(first, "HELLO.BAS", 229), "HELLO.BAS", 0));
-        CHECK(file(first, "HELLO.BAS") && line(first, "HELLO.BAS")->text(1) == "0");
+        CHECK(file(first, "HELLO.BAS") && line(first, "HELLO.BAS")->text(5) == "0");
         Bytes hello = golden::input("hello.bas");
         hello.resize(128, 0);
         CHECK(first->disc()->read(*file(first, "HELLO.BAS")) == hello);
@@ -321,8 +340,8 @@ int main(int argc, char* argv[])
         // ---- Information about a file: what can be changed there ----
         first->select({"CODE.BIN"});
         gui::whenAsked([](QDialog* dialog) {
-            CHECK(dialog->objectName() == "FileInfoDialog");
-            auto* info = qobject_cast<FileInfoDialog*>(dialog);
+            CHECK(dialog->objectName() == "PropertiesDialog");
+            auto* info = qobject_cast<tuxdsk::PropertiesDialog*>(dialog);
             CHECK(info && info->type() == tuxdsk::FileType::Binary && info->loadAddress() == 0 && !info->readOnly());
             child<QSpinBox>(dialog, "sbStart")->setValue(0xA000);
             child<QSpinBox>(dialog, "sbEntry")->setValue(0xA003);
@@ -330,12 +349,12 @@ int main(int argc, char* argv[])
             child<QCheckBox>(dialog, "ckHidden")->setChecked(true);
             dialog->accept();
         });
-        first->showInformation();
+        first->showProperties();
         added = file(first, "CODE.BIN");
         CHECK(added && added->loadAddress == 0xA000 && added->entryAddress == 0xA003 && added->readOnly && added->hidden);
         CHECK(added && added->length == 300 && added->records == 4);
         item = line(first, "CODE.BIN");
-        CHECK(item && item->text(2) == "Yes" && item->text(3) == "Yes" && item->text(6) == "&A000");
+        CHECK(item && item->text(6) == "Read-only, Hidden" && item->text(3) == "&A000");
         // A binary made ASCII loses its header; made BASIC again it has one.
         CHECK(first->changeFile(*added, tuxdsk::FileType::Ascii, 0, 0, false, false));
         added = file(first, "CODE.BIN");
@@ -346,16 +365,16 @@ int main(int argc, char* argv[])
         CHECK(first->changeFile(*added, tuxdsk::FileType::Basic, 0x170, 0, false, false));
         added = file(first, "CODE.BIN");
         CHECK(added && added->type == tuxdsk::FileType::Basic && added->loadAddress == 0x170 && added->length == 384);
-        CHECK(line(first, "CODE.BIN")->text(4) == "BASIC");
+        CHECK(line(first, "CODE.BIN")->text(1) == "BASIC");
 
         // ---- Figures in hexadecimal, and the directory as it is ----
-        child<QCheckBox>(first, "ckHexadecimal")->setChecked(true);
-        CHECK(line(first, "CODE.BIN")->text(5) == "&0180");
-        child<QCheckBox>(first, "ckDirectory")->setChecked(true);
+        child<QAction>(first, "acHexadecimal")->setChecked(true);
+        CHECK(line(first, "CODE.BIN")->text(2) == "&0180");
+        child<QAction>(first, "acDirectory")->setChecked(true);
         CHECK_EQ(first->list()->topLevelItemCount(), 64);
         CHECK_EQ(first->list()->columnCount(), 6);
-        CHECK(first->selectedFiles().empty() && !child<QPushButton>(first, "bDelete")->isEnabled());
-        child<QCheckBox>(first, "ckHexadecimal")->setChecked(false);
+        CHECK(first->selectedFiles().empty() && !child<QAbstractButton>(first, "bDelete")->isEnabled());
+        child<QAction>(first, "acHexadecimal")->setChecked(false);
         bool found = false;
         for (int row = 0; row < 64; ++row) {
             const QTreeWidgetItem* entry = first->list()->topLevelItem(row);
@@ -365,7 +384,7 @@ int main(int argc, char* argv[])
             }
         }
         CHECK(found);
-        child<QCheckBox>(first, "ckDirectory")->setChecked(false);
+        child<QAction>(first, "acDirectory")->setChecked(false);
         CHECK_EQ(first->list()->topLevelItemCount(), 3);
         if (!prefix.isEmpty()) {
             first->select({"K17.DAT"});
@@ -377,7 +396,7 @@ int main(int argc, char* argv[])
         CHECK(!first->saveDiscAs(folder.filePath("no/such/folder/a.dsk")));
         CHECK(gui::g_told.size() == 1 && first->modified());
         CHECK(first->saveDiscAs(folder.filePath("first.dsk")));
-        CHECK(!first->modified() && first->name() == "first.dsk" && title(first).startsWith("first.dsk - "));
+        CHECK(!first->modified() && first->name() == "first.dsk" && title(first) == "first.dsk" && !unsaved(first));
         const Bytes saved = gui::fileBytes(folder.filePath("first.dsk"));
         CHECK(saved == first->disc()->image().bytes());
 
@@ -386,8 +405,8 @@ int main(int argc, char* argv[])
         CHECK(DiscPane::savedPath("/tmp/disc.DSK", true) == "/tmp/disc.DSK" && DiscPane::savedPath("/tmp/disc.hfe", false) == "/tmp/disc.hfe");
         CHECK(DiscPane::savedPath("/tmp/my.disc", true) == "/tmp/my.disc.hfe");
         CHECK(first->saveDiscAs(folder.filePath("gotek.hfe")));
-        CHECK(!first->modified() && first->name() == "gotek.hfe" && title(first).startsWith("gotek.hfe - "));
-        CHECK(child<QLabel>(&window, "lStatus")->text() == "gotek.hfe saved as an HFE file, for a Gotek or an HxC drive on a real CPC");
+        CHECK(!first->modified() && first->name() == "gotek.hfe" && title(first) == "gotek.hfe");
+        CHECK(child<QLabel>(&window, "lStatus")->text() == "gotek.hfe saved as an HFE file, for a Gotek or an HxC drive on a real CPC.");
         const Bytes hfe = gui::fileBytes(folder.filePath("gotek.hfe"));
         CHECK(hfe.size() == 512 * (2 + 42 * 49) && std::equal(hfe.begin(), hfe.begin() + 8, "HXCPICFE"));
         CHECK(hfe == tuxdsk::hfeFile(first->disc()->image()));
@@ -406,7 +425,7 @@ int main(int argc, char* argv[])
             DiscPane reader(nullptr, &none, &options);
             CHECK(reader.openDisc(folder.filePath("gotek.hfe")));
             CHECK(reader.name() == "gotek.hfe" && !reader.modified() && reader.list()->topLevelItemCount() == 3);
-            CHECK(title(&reader) == title(first));
+            CHECK(title(&reader) == title(first) && details(&reader) == details(first) && space(&reader) == space(first));
             CHECK(!tuxdsk::firstDifference(reader.disc()->image(), first->disc()->image()).has_value());
             CHECK(file(&reader, "K17.DAT")
                   && reader.disc()->read(*file(&reader, "K17.DAT")) == first->disc()->read(*file(first, "K17.DAT")));
@@ -425,29 +444,29 @@ int main(int argc, char* argv[])
         CHECK(first->saveDiscAs(folder.filePath("first.dsk")) && gui::fileBytes(folder.filePath("first.dsk")) == saved);
 
         // ---- The second disc ----
-        child<QCheckBox>(&window, "ckTwo")->setChecked(true);
+        child<QAbstractButton>(&window, "bTwoDiscs")->setChecked(true);
         CHECK(window.twoDiscs() && second->isVisible());
-        CHECK(!child<QPushButton>(&window, "bCopyRight")->isEnabled() && !child<QPushButton>(&window, "bCompare")->isEnabled());
+        CHECK(!child<QAbstractButton>(&window, "bCopyRight")->isEnabled() && !child<QAbstractButton>(&window, "bCompare")->isEnabled());
         CHECK(second->openDisc(folder.filePath("first.dsk")));
         CHECK(second->name() == "first.dsk" && !second->modified() && second->list()->topLevelItemCount() == 3);
-        CHECK(child<QPushButton>(&window, "bCompare")->isEnabled());
-        CHECK(window.compare() == "The DSKs are identical");
+        CHECK(child<QAbstractButton>(&window, "bCompare")->isEnabled());
+        CHECK(window.compare() == "The two discs are identical.");
         second->newDisc(40);
-        CHECK(window.compare() == "The DSKs are different: 42 tracks and 40");
+        CHECK(window.compare() == "The discs differ: 42 tracks and 40");
 
         // ---- Files copied across, with their user and attributes ----
         first->setFocus();
         first->changeFile(*file(first, "K17.DAT"), tuxdsk::FileType::Binary, 0x4000, 0x4010, true, false);
         first->renameFile(*file(first, "K17.DAT"), "K17.DAT", 3);
         first->select({"K17.DAT", "CODE.BIN"});
-        CHECK(child<QPushButton>(&window, "bCopyRight")->isEnabled() && !child<QPushButton>(&window, "bCopyLeft")->isEnabled());
-        child<QPushButton>(&window, "bCopyRight")->click();
+        CHECK(child<QAbstractButton>(&window, "bCopyRight")->isEnabled() && !child<QAbstractButton>(&window, "bCopyLeft")->isEnabled());
+        child<QAbstractButton>(&window, "bCopyRight")->click();
         CHECK_EQ(second->list()->topLevelItemCount(), 2);
         auto copy = file(second, "K17.DAT", 3);
         CHECK(copy && copy->readOnly && !copy->hidden && copy->loadAddress == 0x4000 && copy->entries.size() == 2);
         CHECK(copy && second->disc()->read(*copy) == first->disc()->read(*file(first, "K17.DAT", 3)));
         CHECK(second->modified());
-        // Copied again, ManageDsk asks: no, then yes for all.
+        // Copied again, the user is asked: no, then yes for all.
         gui::g_asked.clear();
         plan(Answer::No);
         plan(Answer::Yes);
@@ -456,9 +475,9 @@ int main(int argc, char* argv[])
         // Two files chosen, one on each disc, are what is compared.
         first->select({"CODE.BIN"});
         second->select({"CODE.BIN"});
-        CHECK(window.compare() == "Files CODE.BIN and CODE.BIN identical");
+        CHECK(window.compare() == "CODE.BIN and CODE.BIN are identical.");
         second->select({"K17.DAT"});
-        CHECK(window.compare() == "Files CODE.BIN and K17.DAT different");
+        CHECK(window.compare() == "CODE.BIN and K17.DAT differ.");
         if (!prefix.isEmpty()) {
             window.resize(1480, 660);
             QTest::qWait(50);
@@ -468,18 +487,18 @@ int main(int argc, char* argv[])
         second->changeFile(*file(second, "CODE.BIN"), tuxdsk::FileType::Binary, 0x1234, 0, false, false);
         second->renameFile(*file(second, "CODE.BIN"), "OTHER.BIN", 0);
         second->select({"OTHER.BIN"});
-        child<QPushButton>(&window, "bCopyLeft")->click();
+        child<QAbstractButton>(&window, "bCopyLeft")->click();
         CHECK(file(first, "OTHER.BIN") && file(first, "OTHER.BIN")->loadAddress == 0x1234);
         // A disc with no room for it.
         second->newDisc(1);
         gui::g_told.clear();
         first->select({"K17.DAT"});
-        CHECK_EQ(window.copySelected(0), 1);  // a disc of one track grows, as ManageDsk's does
+        CHECK_EQ(window.copySelected(0), 1);  // a disc of one track grows
         CHECK(second->disc()->image().tracks() > 1);
 
         // ---- Swapped ----
         const QString firstName = first->name();
-        child<QPushButton>(&window, "bSwap")->click();
+        child<QAbstractButton>(&window, "bSwap")->click();
         CHECK(second->name() == firstName && first->name() == "New disc" && first->modified());
         CHECK(file(second, "OTHER.BIN") && file(first, "K17.DAT", 3));
         window.swapDiscs();
@@ -493,7 +512,7 @@ int main(int argc, char* argv[])
         gui::g_asked.clear();
         plan(Answer::No);
         drop(second, {folder.filePath("first.dsk")});
-        CHECK(gui::g_asked.size() == 1 && gui::g_asked.last() == "Floppy New disc not saved. Confirm?");
+        CHECK(gui::g_asked.size() == 1 && gui::g_asked.last() == "The changes made to New disc are not saved. Discard them?");
         CHECK(second->name() == "New disc");
         plan(Answer::Yes);
         drop(second, {folder.filePath("first.dsk")});
@@ -512,10 +531,10 @@ int main(int argc, char* argv[])
         }
         gui::g_told.clear();
         CHECK(second->openDisc(folder.filePath("odd.dsk")));
-        CHECK(gui::g_told.size() == 1 && gui::g_told.last().startsWith("File is not recognized as standard DSK"));
-        CHECK(title(second) == "odd.dsk - not a DATA, VENDOR or PCW disc, 40 tracks");
-        CHECK(!child<QPushButton>(second, "bAdd")->isEnabled() && child<QPushButton>(second, "bSectors")->isEnabled());
-        // A disc whose sectors follow one another: ManageDsk offers to put
+        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "odd.dsk is not a DATA, VENDOR or PCW disc: its files cannot be listed, but its sectors can be shown.");
+        CHECK(title(second) == "odd.dsk" && details(second) == QString::fromUtf8("Unknown format · 40 tracks · sectors only"));
+        CHECK(!child<QAbstractButton>(second, "bAdd")->isEnabled() && child<QAbstractButton>(second, "bSectors")->isEnabled());
+        // A disc whose sectors follow one another: TuxDSK offers to put
         // them in a CPC's order.
         {
             tuxdsk::DiscImage image = tuxdsk::DiscImage::formatted(40);
@@ -530,7 +549,7 @@ int main(int argc, char* argv[])
         gui::g_asked.clear();
         plan(Answer::No);
         CHECK(second->openDisc(folder.filePath("plain.dsk")));
-        CHECK(gui::g_asked.size() == 1 && gui::g_asked.last() == "Sectors not interlaced.\nForce interlacing?");
+        CHECK(gui::g_asked.size() == 1 && gui::g_asked.last() == "The sectors of plain.dsk follow one another on each track, which a real drive reads slowly.\nPut them in the order a CPC formats them in?");
         CHECK(!second->modified() && !second->disc()->image().interleaved());
         plan(Answer::Yes);
         CHECK(second->openDisc(folder.filePath("plain.dsk")));
@@ -538,7 +557,7 @@ int main(int argc, char* argv[])
 
         // ---- More than 42 tracks ----
         second->newDisc();
-        child<QRadioButton>(&window, "rbImportAscii")->click();
+        child<QAction>(&window, "acImportAscii")->trigger();
         {
             QFile big(folder.filePath("big.dat"));
             CHECK(big.open(QIODevice::WriteOnly));
@@ -549,12 +568,12 @@ int main(int argc, char* argv[])
         gui::g_told.clear();
         second->addFiles({folder.filePath("big.dat"), folder.filePath("big2.dat"), gui::inputFile("noext")});
         // The second does not fit before block 189, and the third is not tried.
-        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "No more space on the floppy!");
+        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "The disc is full.");
         CHECK(second->list()->topLevelItemCount() == 1);
-        child<QCheckBox>(&window, "ckMoreTracks")->setChecked(true);
+        child<QAction>(&window, "acMoreTracks")->setChecked(true);
         second->addFiles({folder.filePath("big2.dat")});
         CHECK(second->list()->topLevelItemCount() == 2 && second->disc()->image().tracks() == 45);
-        child<QCheckBox>(&window, "ckMoreTracks")->setChecked(false);
+        child<QAction>(&window, "acMoreTracks")->setChecked(false);
 
         // ---- Closing with a disc that was not saved ----
         CHECK(second->modified());
@@ -574,14 +593,14 @@ int main(int argc, char* argv[])
         window.show();
         DiscPane* disc = window.pane(0);
         CHECK(!window.twoDiscs() && window.options().importMode == ManagerOptions::Ask);
-        child<QRadioButton>(&window, "rbImportBinary")->click();
-        child<QRadioButton>(&window, "rbExportPlain")->click();
-        child<QCheckBox>(&window, "ckTwo")->setChecked(true);
+        child<QAction>(&window, "acImportBinary")->trigger();
+        child<QAction>(&window, "acExportHeader")->setChecked(false);
+        child<QAbstractButton>(&window, "bTwoDiscs")->setChecked(true);
         CHECK(disc->openDisc(folder.filePath("first.dsk")));
-        CHECK(child<QPushButton>(disc, "bInsertA")->isEnabled() && !child<QPushButton>(disc, "bRun")->isEnabled());
+        CHECK(child<QAbstractButton>(disc, "bInsertA")->isEnabled() && !child<QAbstractButton>(disc, "bRun")->isEnabled());
 
         // A disc as its file has it goes in as it is.
-        child<QPushButton>(disc, "bInsertB")->click();
+        child<QAbstractButton>(disc, "bInsertB")->click();
         CHECK(host.inserted.size() == 1 && host.inserted.last() == "1:" + folder.filePath("first.dsk"));
         // One that was changed is saved first, if the user will have it.
         disc->addFiles({gui::inputFile("UPPER.BIN")});
@@ -590,8 +609,8 @@ int main(int argc, char* argv[])
         CHECK(!disc->insertInDrive(0) && host.inserted.size() == 1 && disc->modified());
         plan(Answer::Yes);
         disc->select({"UPPER.BIN"});
-        CHECK(child<QPushButton>(disc, "bRun")->isEnabled());
-        child<QPushButton>(disc, "bRun")->click();
+        CHECK(child<QAbstractButton>(disc, "bRun")->isEnabled());
+        child<QAbstractButton>(disc, "bRun")->click();
         CHECK(!disc->modified() && host.inserted.size() == 2 && host.inserted.last() == "0:" + folder.filePath("first.dsk"));
         CHECK(host.typed.size() == 1 && host.typed.last() == "run\"UPPER.BIN~RETURN~");
         CHECK(tuxdsk::CpcDisc(*tuxdsk::DiscImage::parse(gui::fileBytes(folder.filePath("first.dsk")))).find("UPPER.BIN"));
@@ -605,19 +624,19 @@ int main(int argc, char* argv[])
         Host host(folder.filePath("data"));
         ManagerWindow window(&host, &host.frame);
         CHECK(window.options().importMode == ManagerOptions::ForceBinary && !window.options().exportHeader);
-        CHECK(window.twoDiscs() && child<QRadioButton>(&window, "rbExportPlain")->isChecked());
+        CHECK(window.twoDiscs() && !child<QAction>(&window, "acExportHeader")->isChecked());
     }
 
     // ---- The files of a disc read from its file, put on this one ----
     {
         ManagerWindow window(nullptr);
         DiscPane* disc = window.pane(0);
-        CHECK(!child<QPushButton>(disc, "bImportDisc")->isEnabled());
+        CHECK(!child<QAbstractButton>(disc, "bImportDisc")->isEnabled());
         gui::g_told.clear();
         CHECK_EQ(disc->importDisc(folder.filePath("first.dsk")), 0);
-        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "No DSK loaded.");
+        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "There is no disc: create one or open one first.");
         disc->newDisc();
-        CHECK(child<QPushButton>(disc, "bImportDisc")->isEnabled());
+        CHECK(child<QAbstractButton>(disc, "bImportDisc")->isEnabled());
 
         // The other disc's files are listed, all ticked: two are kept.
         gui::whenAsked([](QDialog* dialog) {
@@ -627,14 +646,14 @@ int main(int argc, char* argv[])
             for (int row = 0; row < files->topLevelItemCount(); ++row)
                 CHECK(files->topLevelItem(row)->checkState(0) == Qt::Checked);
             CHECK(child<QLabel>(dialog, "lChosen")->text().startsWith("3 files chosen, "));
-            child<QPushButton>(dialog, "bNone")->click();
-            CHECK(child<QLabel>(dialog, "lChosen")->text() == "0 files chosen, 0 Kb");
-            CHECK(!child<QPushButton>(dialog, "bValidate")->isEnabled());
+            child<QAbstractButton>(dialog, "bNone")->click();
+            CHECK(child<QLabel>(dialog, "lChosen")->text() == "0 files chosen, 0 KB");
+            CHECK(!child<QAbstractButton>(dialog, "bValidate")->isEnabled());
             for (int row = 0; row < files->topLevelItemCount(); ++row)
                 if (files->topLevelItem(row)->text(0) != "WITHHDR.BIN")
                     files->topLevelItem(row)->setCheckState(0, Qt::Checked);
             CHECK(child<QLabel>(dialog, "lChosen")->text().startsWith("2 files chosen, "));
-            CHECK(child<QPushButton>(dialog, "bValidate")->isEnabled());
+            CHECK(child<QAbstractButton>(dialog, "bValidate")->isEnabled());
             dialog->accept();
         });
         CHECK_EQ(disc->importDisc(folder.filePath("gotek.hfe")), 2);
@@ -656,7 +675,7 @@ int main(int argc, char* argv[])
         plan(Answer::Yes);
         gui::whenAsked([](QDialog* dialog) { dialog->accept(); });
         CHECK_EQ(disc->importDisc(folder.filePath("gotek.hfe")), 2);
-        CHECK(gui::g_asked.size() == 2 && gui::g_asked.first().endsWith(" already exists. Replace?"));
+        CHECK(gui::g_asked.size() == 2 && gui::g_asked.first().endsWith(" is already on the disc. Replace it?"));
         CHECK(disc->list()->topLevelItemCount() == 3 && file(disc, "WITHHDR.BIN"));
         // From the .DSK file, whose K17.DAT is now a file of user 3: it goes
         // beside the one of user 0, and "Yes for all" replaces the others.
@@ -683,7 +702,7 @@ int main(int argc, char* argv[])
         CHECK_EQ(disc->importDisc(folder.filePath("odd.dsk")), 0);
         CHECK_EQ(disc->importDisc(folder.filePath("empty.dsk")), 0);
         CHECK(gui::g_told.size() == 3
-              && gui::g_told[1] == "odd.dsk is not recognized as standard DSK (DATA or VENDOR): it has no files to import.");
+              && gui::g_told[1] == "odd.dsk is not a DATA, VENDOR or PCW disc: there are no files to import from it.");
         CHECK(gui::g_told.size() == 3 && gui::g_told[2] == "There is no file on empty.dsk.");
         CHECK(disc->list()->topLevelItemCount() == 6 && gui::g_answers.empty());
     }
@@ -735,7 +754,7 @@ int main(int argc, char* argv[])
         // It is the file chosen in the list, and the line at the bottom says
         // the disc is still to be saved.
         CHECK(disc->selectedFiles().size() == 1 && disc->selectedFiles().front().name == "SPRITE.SPR");
-        CHECK(child<QLabel>(&window, "lStatus")->text() == "A disc was made for SPRITE.SPR: Save DSK writes it to a file.");
+        CHECK(child<QLabel>(&window, "lStatus")->text() == "A disc was made for SPRITE.SPR: Save writes it to a file.");
 
         // The next: a name the disc does not have is offered; another is
         // typed, and the bytes go alone, without a header.
@@ -749,9 +768,9 @@ int main(int argc, char* argv[])
         auto hero = file(disc, "HERO.SPR");
         CHECK(hero && !hero->hasHeader() && hero->records == 4 && disc->disc()->read(*hero) == sprites);
         CHECK(disc->list()->topLevelItemCount() == 2 && disc->disc()->image().tracks() == 42);
-        CHECK(child<QLabel>(&window, "lStatus")->text() == "HERO.SPR is on the disc: Save DSK writes it to its file.");
+        CHECK(child<QLabel>(&window, "lStatus")->text() == "HERO.SPR is on the disc: Save writes it to its file.");
 
-        // A name the disc has: ManageDsk's question. No asks for another
+        // A name the disc has: the user is asked. No asks for another
         // name; Yes puts the new file in place of the old.
         tiles.count = 1;
         tiles.bytes.truncate(256);
@@ -771,7 +790,7 @@ int main(int argc, char* argv[])
             dialog->accept();
         });
         CHECK(window.takeTiles(tiles));
-        CHECK(gui::g_asked.size() == 2 && gui::g_asked.last() == "File HERO.SPR already exists. Replace?");
+        CHECK(gui::g_asked.size() == 2 && gui::g_asked.last() == "HERO.SPR is already on the disc. Replace it?");
         hero = file(disc, "HERO.SPR");
         CHECK(hero && hero->records == 2 && disc->list()->topLevelItemCount() == 2);
         // Cancel leaves the disc as it is.
@@ -845,7 +864,7 @@ int main(int argc, char* argv[])
         gui::g_told.clear();
         gui::whenAsked([](QDialog* dialog) { dialog->accept(); });
         CHECK(!window.takeTiles(tiles));
-        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "No more space on the floppy!" && !file(disc, "SPRITE1.SPR"));
+        CHECK(gui::g_told.size() == 1 && gui::g_told.last() == "The disc is full." && !file(disc, "SPRITE1.SPR"));
         CHECK(gui::g_answers.empty());
     }
 

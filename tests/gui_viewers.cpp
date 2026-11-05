@@ -135,10 +135,10 @@ int main(int argc, char* argv[])
     // ---- A BASIC program is listed ----
     {
         ViewerDialog* viewer = view("PROG.BAS");
-        CHECK(viewer->windowTitle() == QString::fromUtf8("TuxDSK – Show File: PROG.BAS"));
+        CHECK(viewer->windowTitle() == QString::fromUtf8("TuxDSK – View PROG.BAS"));
         CHECK(viewer->mode() == ViewerDialog::Listing);
         CHECK(viewer->text() == "10 PRINT \"HELLO\":GOTO 10\n");
-        CHECK(child<QPushButton>(viewer, "bSaveText")->isEnabled() && !child<QPushButton>(viewer, "bSavePicture")->isEnabled());
+        CHECK(child<QAbstractButton>(viewer, "bSaveText")->isEnabled() && !child<QAbstractButton>(viewer, "bSavePicture")->isEnabled());
         // Its bytes, without its header.
         viewer->setMode(ViewerDialog::Hexadecimal);
         CHECK(viewer->text().startsWith("#0000: 14 00 0A 00 BF 20 22 48 45 4C 4C 4F 22 01 A0 20 | ....."));
@@ -199,8 +199,8 @@ int main(int argc, char* argv[])
     {
         ViewerDialog* viewer = view("LONE.SCR");
         CHECK(viewer->mode() == ViewerDialog::Screen && viewer->text().isEmpty());
-        CHECK(!child<QPushButton>(viewer, "bSaveText")->isEnabled() && child<QPushButton>(viewer, "bSavePicture")->isEnabled());
-        CHECK(!child<QPushButton>(viewer, "bSaveWindow")->isEnabled());
+        CHECK(!child<QAbstractButton>(viewer, "bSaveText")->isEnabled() && child<QAbstractButton>(viewer, "bSavePicture")->isEnabled());
+        CHECK(!child<QAbstractButton>(viewer, "bSaveWindow")->isEnabled());
         // Without a palette: mode 1 and the inks a CPC starts with.
         CHECK_EQ(child<QComboBox>(viewer, "cbScreenMode")->currentIndex(), 1);
         QImage picture = viewer->picture();
@@ -252,7 +252,7 @@ int main(int argc, char* argv[])
     {
         ViewerDialog* viewer = view("SPRITE.WIN");
         CHECK(viewer->mode() == ViewerDialog::Screen);
-        CHECK(child<QCheckBox>(viewer, "ckFlat")->isChecked() && child<QPushButton>(viewer, "bSaveWindow")->isEnabled());
+        CHECK(child<QCheckBox>(viewer, "ckFlat")->isChecked() && child<QAbstractButton>(viewer, "bSaveWindow")->isEnabled());
         CHECK(child<QSpinBox>(viewer, "sbColumns")->value() == 2 && child<QSpinBox>(viewer, "sbLines")->value() == 3);
         CHECK_EQ(child<QSpinBox>(viewer, "sbColumns")->maximum(), 128);
         QImage picture = viewer->picture();
@@ -278,7 +278,7 @@ int main(int argc, char* argv[])
     // ---- The sectors ----
     {
         SectorDialog* sectors = pane.showSectors();
-        CHECK(sectors && sectors->isVisible() && sectors->windowTitle() == QString::fromUtf8("TuxDSK – Showing Sectors: New disc"));
+        CHECK(sectors && sectors->isVisible() && sectors->windowTitle() == QString::fromUtf8("TuxDSK – Sectors of New disc"));
         CHECK(sectors->track() == 0 && sectors->side() == 0 && sectors->place() == 0);
         CHECK_EQ(child<QComboBox>(sectors, "cbSector")->count(), 9);
         CHECK(child<QComboBox>(sectors, "cbSector")->itemText(1) == "&C6");
@@ -289,22 +289,22 @@ int main(int argc, char* argv[])
         child<QCheckBox>(sectors, "ckDetailed")->setChecked(true);
         CHECK(sectors->details().endsWith("Track 0, side 0, size 2, ST1 &00, ST2 &00 - the track's gap &4E, its filler &E5"));
         // The next sector under the head, and on to the next track.
-        child<QPushButton>(sectors, "bNext")->click();
+        child<QAbstractButton>(sectors, "bNext")->click();
         CHECK(sectors->place() == 1 && sectors->details().startsWith("Sector 2 of 9: number &C6"));
-        child<QPushButton>(sectors, "bPrevious")->click();
-        child<QPushButton>(sectors, "bPrevious")->click();
+        child<QAbstractButton>(sectors, "bPrevious")->click();
+        child<QAbstractButton>(sectors, "bPrevious")->click();
         CHECK(sectors->track() == 0 && sectors->place() == 0);
         sectors->showSector(0, 0, 8);
-        child<QPushButton>(sectors, "bNext")->click();
+        child<QAbstractButton>(sectors, "bNext")->click();
         CHECK(sectors->track() == 1 && sectors->place() == 0);
-        child<QPushButton>(sectors, "bPrevious")->click();
+        child<QAbstractButton>(sectors, "bPrevious")->click();
         CHECK(sectors->track() == 0 && sectors->place() == 8);
         child<QSpinBox>(sectors, "sbTrack")->setValue(41);
         CHECK(sectors->text().startsWith("#0000: E5 E5") && child<QSpinBox>(sectors, "sbTrack")->maximum() == 41);
         sectors->showSector(41, 0, 8);
-        child<QPushButton>(sectors, "bNext")->click();
+        child<QAbstractButton>(sectors, "bNext")->click();
         CHECK(sectors->track() == 41 && sectors->place() == 8);
-        child<QPushButton>(sectors, "bDirectory")->click();
+        child<QAbstractButton>(sectors, "bDirectory")->click();
         CHECK(sectors->track() == 0 && sectors->place() == 0 && !child<QSpinBox>(sectors, "sbSide")->isEnabled());
         if (!prefix.isEmpty()) {
             QTest::qWait(50);
@@ -317,12 +317,12 @@ int main(int argc, char* argv[])
         tuxdsk::CpcDisc vendor = tuxdsk::CpcDisc::formatted(40, tuxdsk::DiscFormat::Vendor);
         vendor.image().track(5).sectors.clear();
         SectorDialog dialog(vendor, "vendor.dsk");
-        child<QPushButton>(&dialog, "bDirectory")->click();
+        child<QAbstractButton>(&dialog, "bDirectory")->click();
         CHECK(dialog.track() == 2 && dialog.place() == 0 && dialog.details().contains("number &41"));
         dialog.showSector(5, 0, 0);
         CHECK(dialog.details() == "This track has no sector." && dialog.text().isEmpty());
         dialog.showSector(4, 0, 8);
-        child<QPushButton>(&dialog, "bNext")->click();
+        child<QAbstractButton>(&dialog, "bNext")->click();
         CHECK(dialog.track() == 6 && dialog.place() == 0);
     }
 
@@ -337,14 +337,14 @@ int main(int argc, char* argv[])
         CHECK(withHeaderDialog.options().kind == tuxdsk::ImportKind::Ascii);
 
         tuxdsk::DiscFile file = *pane.disc()->find("CODE.BIN");
-        FileInfoDialog info(file);
+        tuxdsk::PropertiesDialog info(file);
         CHECK(info.type() == tuxdsk::FileType::Binary && info.loadAddress() == 0x8000 && info.entryAddress() == 0);
         CHECK_EQ(child<QComboBox>(&info, "cbType")->count(), 5);
         child<QComboBox>(&info, "cbType")->setCurrentIndex(4);
         CHECK(info.type() == tuxdsk::FileType::Ascii && !child<QSpinBox>(&info, "sbStart")->isEnabled());
         // A type AMSDOS does not know is one more choice, for it to stay.
         file.type = tuxdsk::FileType::Unknown;
-        FileInfoDialog odd(file);
+        tuxdsk::PropertiesDialog odd(file);
         CHECK(child<QComboBox>(&odd, "cbType")->count() == 6 && odd.type() == tuxdsk::FileType::Unknown);
 
         RenameDialog rename(file);
@@ -364,7 +364,8 @@ int main(int argc, char* argv[])
 
         AboutDialog about;
         const QString text = child<QTextBrowser>(&about, "tbAbout")->toPlainText();
-        CHECK(text.contains("ManageDsk 0.20g") && text.contains("Ludovic Deplanque") && text.contains("MIT License"));
+        CHECK(text.contains("The disc manager of TuxAPE") && text.contains("MIT License") && text.contains("Ctrl+N"));
+        CHECK(!text.contains("ManageDsk") && !text.contains("Deplanque") && !text.contains("Demoniak"));
 
         // An address typed as the CPC's users write them.
         AddressBox box;

@@ -10,12 +10,13 @@
 #include "disc/disc.h"
 #include "view/screen.h"
 
+class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QPlainTextEdit;
-class QPushButton;
 class QSpinBox;
 class QStackedWidget;
+class QToolButton;
 
 namespace tuxdsk {
 
@@ -23,17 +24,18 @@ class AddressBox;
 class Preferences;
 class ScreenWidget;
 
-// ManageDsk's file viewer: a file of a disc shown in one of its five modes.
+// A file of a disc, seen in one of five ways, chosen by the row of
+// pictograms along the top; what can be saved of it at the end of the row.
 //
-//   Hexadecimal    its bytes
+//   Bytes          in hexadecimal
 //   Listing        a BASIC program, protected or not, or a text
 //   Dams           a source of the Dams assembler
-//   Disassembly    Z80 instructions, from the address it loads at
-//   Video memory   a screen, a window or a sprite, in a mode and its inks
+//   Z80            instructions, from the address it loads at
+//   Picture        a screen, a window or a sprite, in a mode and its inks
 //
-// The mode is chosen for the file when it is shown, as ManageDsk chooses
-// it: a BASIC program is listed, a .SCR and a .WIN are pictures, a .DAM is
-// a source, a text is listed and anything else is bytes.
+// The way is chosen for the file when it is shown: a BASIC program is
+// listed, a .SCR and a .WIN are pictures, a .DAM is a source, a text is
+// listed and anything else is bytes.
 class ViewerDialog : public QDialog {
     Q_OBJECT
 
@@ -66,7 +68,7 @@ private:
     Preferences* preferences_;
     bool built_ = false;  // the controls are all there: what they say can be shown
 
-    QComboBox* mode_ = nullptr;
+    QButtonGroup* mode_ = nullptr;
     QStackedWidget* options_ = nullptr;
     QStackedWidget* views_ = nullptr;
     QPlainTextEdit* text_ = nullptr;
@@ -80,9 +82,9 @@ private:
     QSpinBox* lines_ = nullptr;
     AddressBox* offset_ = nullptr;
     QSpinBox* zoom_ = nullptr;
-    QPushButton* saveText_ = nullptr;
-    QPushButton* savePicture_ = nullptr;
-    QPushButton* saveWindow_ = nullptr;
+    QToolButton* saveText_ = nullptr;
+    QToolButton* savePicture_ = nullptr;
+    QToolButton* saveWindow_ = nullptr;
 
     QWidget* createListingOptions();
     QWidget* createDisassemblyOptions();
@@ -90,6 +92,9 @@ private:
     tuxdsk::ScreenView screenView() const;
     void show_();
     void chooseAndSave(int what);
+
+protected:
+    void changeEvent(QEvent* event) override;
 };
 
 }  // namespace tuxdsk

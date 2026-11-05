@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-// ManageDsk's command line: commands that follow one another, each a '-',
+// The command line: commands that follow one another, each a '-',
 // a letter (a capital or not) and, with no space, what it works on.
 //
 //   -C                                   an empty disc
@@ -15,7 +15,7 @@
 //   -S<disc>                             the disc saved as a .DSK file, or as
 //                                        an .HFE one if its name ends so
 //
-//   tuxdsk -C -A*.BIN -Stoto.dsk
+//   tuxdsk -C -A*.BIN -Sgame.dsk
 //   tuxdsk -LOld.dsk -A*.BAS -A*.BIN -SNew.dsk
 
 namespace tuxdsk::cli {

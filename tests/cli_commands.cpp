@@ -55,7 +55,7 @@ int main()
         const std::string usage = usageText();
         for (const char* command : {"-C", "-L<disc>", "-A<mask>", "-I<file>/<name>/<type>/<start>/<entry>", "-S<disc>"})
             CHECK(usage.find(command) != std::string::npos);
-        CHECK(usage.find("ManageDsk 0.20g") != std::string::npos);
+        CHECK(usage.find("Amstrad CPC disc images") != std::string::npos && usage.find("ManageDsk") == std::string::npos);
     }
 
     // ---- What -I is given ----

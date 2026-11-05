@@ -155,8 +155,7 @@ ParsedLine parseCommandLine(const std::vector<std::string>& arguments)
 
 std::string usageText()
 {
-    return std::string("tuxdsk ") + versionString() + ": ManageDsk " + manageDskVersion()
-           + "'s command line.\n"
+    return std::string("tuxdsk ") + versionString() + ": Amstrad CPC disc images, made and filled from a terminal.\n"
              "\n"
              "Commands are done in the order they are given. What a command works on comes\n"
              "right after its letter, without a space; letters may be capitals or not.\n"
@@ -171,7 +170,7 @@ std::string usageText()
              "  -S<disc>    saves the disc as a .DSK file; as an .HFE file, for a Gotek\n"
              "              or an HxC drive on a real CPC, if its name ends in .hfe\n"
              "\n"
-             "  tuxdsk -C -A*.BIN -Stoto.dsk\n"
+             "  tuxdsk -C -A*.BIN -Sgame.dsk\n"
              "  tuxdsk -LOld.dsk -A*.BAS -Iscreen.raw/SCREEN.SCR/BIN/49152 -SNew.dsk\n";
 }
 

@@ -7,7 +7,7 @@
 class QWidget;
 
 // What TuxDSK's windows tell and ask the user in a box of its own: a
-// problem, and ManageDsk's question about each of several files, which is
+// problem, and the question asked about each of several files, which is
 // answered Yes, Yes for all, No or Cancel.
 //
 // A test that drives the windows has no one to answer: it says what the

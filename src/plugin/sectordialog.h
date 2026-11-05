@@ -12,8 +12,8 @@ class QSpinBox;
 
 namespace tuxdsk {
 
-// ManageDsk's sector viewer: the sectors of a disc, one at a time, as bytes
-// and as characters, with what the track and the sector say of themselves.
+// The sectors of a disc, one at a time, as bytes and as characters, with
+// what the track and the sector say of themselves.
 // It shows the disc as it was when the window was opened.
 class SectorDialog : public QDialog {
     Q_OBJECT
@@ -42,6 +42,9 @@ private:
     void listSectors();
     void show_();
     void step(int by);
+
+protected:
+    void changeEvent(QEvent* event) override;
 };
 
 }  // namespace tuxdsk

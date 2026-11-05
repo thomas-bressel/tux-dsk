@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFile>
@@ -10,14 +11,15 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
-#include <QPushButton>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "controls.h"
 #include "disc/amsdos.h"
 #include "hostfiles.h"
+#include "icons.h"
 #include "preferences.h"
 #include "prompts.h"
 #include "screenwidget.h"
@@ -73,7 +75,7 @@ ViewerDialog::ViewerDialog(const tuxdsk::DiscFile& file, std::vector<uint8_t> re
     , preferences_(preferences)
 {
     setObjectName("ViewerDialog");
-    setWindowTitle(tr("TuxDSK – Show File: %1").arg(QString::fromStdString(file.name)));
+    setWindowTitle(tr("TuxDSK – View %1").arg(QString::fromStdString(file.name)));
 
     // The file without its header, and no longer than its header says.
     const std::optional<tuxdsk::AmsdosHeader> header = tuxdsk::amsdosHeader(records);
@@ -90,10 +92,37 @@ ViewerDialog::ViewerDialog(const tuxdsk::DiscFile& file, std::vector<uint8_t> re
         extension == QLatin1String("WIN") ? tuxdsk::readWindow(content_) : std::nullopt;
     memory_ = window ? window->data : tuxdsk::screenMemory(content_);
 
-    mode_ = new QComboBox;
-    mode_->setObjectName("cbMode");
-    mode_->addItems({tr("Hexadecimal mode"), tr("Listing mode"), tr("Dams mode"), tr("Disassembly mode"),
-                     tr("Video memory mode")});
+    // The five ways, as a row of buttons of which one is down: each says
+    // what it shows, in a word and a pictogram.
+    mode_ = new QButtonGroup(this);
+    mode_->setExclusive(true);
+    auto* modes = new QHBoxLayout;
+    modes->setSpacing(2);
+    const struct {
+        Icon picture;
+        QString text;
+        QString tip;
+        const char* name;
+    } ways[] = {
+        {Icon::Hexadecimal, tr("&Bytes"), tr("The bytes of the file, in hexadecimal"), "bModeBytes"},
+        {Icon::Listing, tr("&Listing"), tr("A BASIC program, protected or not, or a text"), "bModeListing"},
+        {Icon::Source, tr("&Dams"), tr("A source of the Dams assembler"), "bModeDams"},
+        {Icon::Disassembly, tr("&Z80"), tr("Z80 instructions, from an address"), "bModeZ80"},
+        {Icon::Screen, tr("&Picture"), tr("A screen, a window or a sprite, in a mode and its inks"), "bModePicture"},
+    };
+    for (int way = 0; way < 5; ++way) {
+        auto* button = new QToolButton;
+        button->setObjectName(ways[way].name);
+        button->setText(ways[way].text);
+        button->setToolTip(ways[way].tip);
+        setIcon(button, ways[way].picture);
+        button->setIconSize(QSize(20, 20));
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        button->setCheckable(true);
+        button->setAutoRaise(true);
+        mode_->addButton(button, way);
+        modes->addWidget(button);
+    }
 
     text_ = new QPlainTextEdit;
     text_->setObjectName("teText");
@@ -128,32 +157,44 @@ ViewerDialog::ViewerDialog(const tuxdsk::DiscFile& file, std::vector<uint8_t> re
     }
     start_->setValue(file.loadAddress);
 
-    saveText_ = pageButton(tr("Save as &Text..."), "bSaveText");
-    savePicture_ = pageButton(tr("Save &Picture..."), "bSavePicture");
-    saveWindow_ = pageButton(tr("Save &Window..."), "bSaveWindow");
-    saveWindow_->setToolTip(tr("The flat picture as an OCP Art Studio window (.WIN)"));
-    QPushButton* close = pageButton(tr("Close"), "bClose");
-    connect(saveText_, &QPushButton::clicked, this, [this] { chooseAndSave(TextFile); });
-    connect(savePicture_, &QPushButton::clicked, this, [this] { chooseAndSave(PictureFile); });
-    connect(saveWindow_, &QPushButton::clicked, this, [this] { chooseAndSave(WindowFile); });
-    connect(close, &QPushButton::clicked, this, &QDialog::close);
+    const auto saving = [](Icon picture, const QString& tip, const char* name) {
+        auto* button = new QToolButton;
+        button->setObjectName(name);
+        setIcon(button, picture);
+        button->setIconSize(QSize(20, 20));
+        button->setAutoRaise(true);
+        button->setToolTip(tip);
+        button->setAccessibleName(tip);
+        return button;
+    };
+    saveText_ = saving(Icon::SaveText, tr("Save what is shown as a text file"), "bSaveText");
+    savePicture_ = saving(Icon::SavePicture, tr("Save the picture as a PNG file"), "bSavePicture");
+    saveWindow_ = saving(Icon::SaveWindow, tr("Save the flat picture as an OCP Art Studio window (.WIN)"), "bSaveWindow");
+    connect(saveText_, &QToolButton::clicked, this, [this] { chooseAndSave(TextFile); });
+    connect(savePicture_, &QToolButton::clicked, this, [this] { chooseAndSave(PictureFile); });
+    connect(saveWindow_, &QToolButton::clicked, this, [this] { chooseAndSave(WindowFile); });
 
     auto* top = new QHBoxLayout;
-    top->addWidget(mode_);
-    top->addWidget(options_, 1);
-    auto* bottom = new QHBoxLayout;
-    bottom->addWidget(saveText_);
-    bottom->addWidget(savePicture_);
-    bottom->addWidget(saveWindow_);
-    bottom->addStretch(1);
-    bottom->addWidget(close);
+    top->addLayout(modes);
+    top->addStretch(1);
+    top->addWidget(saveText_);
+    top->addWidget(savePicture_);
+    top->addWidget(saveWindow_);
+    auto* line = new QFrame;
+    line->setFrameShape(QFrame::HLine);
+    line->setFrameShadow(QFrame::Sunken);
     auto* layout = new QVBoxLayout(this);
+    layout->setSpacing(4);
     layout->addLayout(top);
+    layout->addWidget(line);
+    layout->addWidget(options_);
     layout->addWidget(views_, 1);
-    layout->addLayout(bottom);
-    resize(860, 640);
+    resize(880, 660);
 
-    connect(mode_, &QComboBox::currentIndexChanged, this, &ViewerDialog::show_);
+    connect(mode_, &QButtonGroup::idToggled, this, [this](int, bool on) {
+        if (on)
+            show_();
+    });
     // The mode the file is shown in first.
     Mode first = Hexadecimal;
     if (file.type == tuxdsk::FileType::Basic || file.type == tuxdsk::FileType::ProtectedBasic)
@@ -164,14 +205,14 @@ ViewerDialog::ViewerDialog(const tuxdsk::DiscFile& file, std::vector<uint8_t> re
         first = Dams;
     else if (!file.hasHeader() && looksLikeText(content_))
         first = Listing;
-    mode_->setCurrentIndex(first);
+    mode_->button(first)->setChecked(true);
     built_ = true;
     show_();
 }
 
 QWidget* ViewerDialog::createListingOptions()
 {
-    wrap_ = new QCheckBox(tr("Line &wrap like CPC mode 2"));
+    wrap_ = new QCheckBox(tr("&Wrap lines as mode 2 does"));
     wrap_->setObjectName("ckWrap");
     wrap_->setChecked(preferences_ && preferences_->wrapListings());
     french_ = new QCheckBox(tr("&French accented letters"));
@@ -250,12 +291,12 @@ QWidget* ViewerDialog::createScreenOptions()
 
 ViewerDialog::Mode ViewerDialog::mode() const
 {
-    return static_cast<Mode>(mode_->currentIndex());
+    return static_cast<Mode>(std::max(mode_->checkedId(), 0));
 }
 
 void ViewerDialog::setMode(Mode mode)
 {
-    mode_->setCurrentIndex(mode);
+    mode_->button(mode)->setChecked(true);
 }
 
 tuxdsk::ScreenView ViewerDialog::screenView() const
@@ -275,6 +316,8 @@ void ViewerDialog::show_()
         return;
     const Mode shown = mode();
     options_->setCurrentIndex(shown);
+    // Bytes and Dams have nothing to set.
+    options_->setVisible(shown != Hexadecimal && shown != Dams);
     views_->setCurrentIndex(shown == Screen ? 1 : 0);
     saveText_->setEnabled(shown != Screen);
     savePicture_->setEnabled(shown == Screen);
@@ -366,6 +409,13 @@ void ViewerDialog::chooseAndSave(int what)
     const bool saved = what == TextFile ? saveText(path) : what == PictureFile ? savePicture(path) : saveWindow(path);
     if (!saved)
         prompts::problem(this, tr("%1 cannot be written.").arg(QDir::toNativeSeparators(path)));
+}
+
+void ViewerDialog::changeEvent(QEvent* event)
+{
+    QDialog::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange && saveWindow_)
+        refreshIcons(this);
 }
 
 }  // namespace tuxdsk

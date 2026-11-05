@@ -115,7 +115,7 @@ int main()
     CHECK_EQ(program(scratch, "-help"), 0);
     CHECK(text(scratch.read("out.txt")).find("-I<file>/<name>/<type>/<start>/<entry>") != std::string::npos);
     CHECK_EQ(program(scratch, ""), 0);
-    CHECK(text(scratch.read("out.txt")).find("ManageDsk") != std::string::npos);
+    CHECK(text(scratch.read("out.txt")).find("Amstrad CPC disc images") != std::string::npos);
 
     return checkSummary("cli_golden");
 }

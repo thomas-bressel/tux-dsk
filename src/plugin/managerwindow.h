@@ -5,10 +5,9 @@
 #include "discpane.h"
 #include "preferences.h"
 
-class QCheckBox;
+class QAction;
 class QLabel;
-class QPushButton;
-class QRadioButton;
+class QToolButton;
 namespace tuxape {
 class PluginHost;
 struct PluginTiles;
@@ -16,14 +15,15 @@ struct PluginTiles;
 
 namespace tuxdsk {
 
-// TuxDSK's window: ManageDsk's, with its two discs side by side.
+// TuxDSK's window: a disc, or two side by side.
 //
-// Along the top, ManageDsk's choices: what a file added is taken for, how
-// a file is exported, the clean-up of headers, more than 42 tracks, and
-// "use two windows", which shows the second disc. Between the two discs,
-// what goes from one to the other: files copied either way, the discs
-// swapped, and the discs or two files compared. Along the bottom, a line
-// that says what was last done.
+// Each disc has its own bar of pictograms (see DiscPane). Between the two,
+// a narrow bar of what goes from one to the other: files copied either way,
+// the discs swapped, and the discs or two files compared. Along the bottom,
+// a line that says what was last done, and the window's own buttons: the
+// second disc, shown or not; the settings, in a menu (what a file added is
+// taken for, whether a file exported keeps its header, the clean-up of
+// headers, files past the 42nd track); and About.
 class ManagerWindow : public QDialog {
     Q_OBJECT
 
@@ -59,8 +59,9 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
-    // Escape closes the window as its own button does: asking first.
+    // Escape closes the window as its title bar does: asking first.
     void reject() override;
+    void changeEvent(QEvent* event) override;
 
 private:
     tuxape::PluginHost* host_;
@@ -68,19 +69,18 @@ private:
     ManagerOptions options_;
     DiscPane* panes_[2] = {};
     QWidget* between_ = nullptr;
-    QCheckBox* two_ = nullptr;
-    QRadioButton* import_[3] = {};
-    QRadioButton* exportWith_ = nullptr;
-    QRadioButton* exportWithout_ = nullptr;
-    QCheckBox* clean_ = nullptr;
-    QCheckBox* moreTracks_ = nullptr;
-    QPushButton* copyRight_ = nullptr;
-    QPushButton* copyLeft_ = nullptr;
-    QPushButton* swap_ = nullptr;
-    QPushButton* compare_ = nullptr;
+    QToolButton* two_ = nullptr;
+    QAction* import_[3] = {};
+    QAction* exportHeader_ = nullptr;
+    QAction* clean_ = nullptr;
+    QAction* moreTracks_ = nullptr;
+    QToolButton* copyRight_ = nullptr;
+    QToolButton* copyLeft_ = nullptr;
+    QToolButton* swap_ = nullptr;
+    QToolButton* compare_ = nullptr;
     QLabel* status_ = nullptr;
 
-    QWidget* createOptions();
+    QToolButton* createSettings();
     void readOptions();
     void updateButtons();
 };

@@ -1,17 +1,19 @@
 #include "managerwindow.h"
 
-#include <QButtonGroup>
-#include <QCheckBox>
+#include <QAction>
+#include <QActionGroup>
 #include <QCloseEvent>
-#include <QGroupBox>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QPushButton>
-#include <QRadioButton>
+#include <QMenu>
+#include <QToolButton>
 #include <QVBoxLayout>
 
+#include "base/version.h"
 #include "controls.h"
 #include "dialogs.h"
+#include "icons.h"
 #include "disc/amsdos.h"
 #include "disc/compare.h"
 #include "view/screen.h"
@@ -29,33 +31,51 @@ QString differenceText(const tuxdsk::Difference& difference)
     const bool sided = difference.side >= 0;
     switch (difference.kind) {
     case tuxdsk::Difference::Tracks:
-        return ManagerWindow::tr("The DSKs are different: %1 tracks and %2").arg(difference.one).arg(difference.other);
+        return ManagerWindow::tr("The discs differ: %1 tracks and %2").arg(difference.one).arg(difference.other);
     case tuxdsk::Difference::Sides:
-        return ManagerWindow::tr("The DSKs are different: %1 sides and %2").arg(difference.one).arg(difference.other);
+        return ManagerWindow::tr("The discs differ: %1 sides and %2").arg(difference.one).arg(difference.other);
     case tuxdsk::Difference::SectorCount:
-        return sided ? ManagerWindow::tr("The DSKs are different: track %1, side %2: %3 sectors and %4")
+        return sided ? ManagerWindow::tr("The discs differ: track %1, side %2: %3 sectors and %4")
                            .arg(difference.track)
                            .arg(difference.side)
                            .arg(difference.one)
                            .arg(difference.other)
-                     : ManagerWindow::tr("The DSKs are different: track %1: %2 sectors and %3")
+                     : ManagerWindow::tr("The discs differ: track %1: %2 sectors and %3")
                            .arg(difference.track)
                            .arg(difference.one)
                            .arg(difference.other);
     case tuxdsk::Difference::Numbering:
-        return sided ? ManagerWindow::tr("The DSKs are different: track %1, side %2: the sectors are not numbered alike")
+        return sided ? ManagerWindow::tr("The discs differ: track %1, side %2: the sectors are not numbered alike")
                            .arg(difference.track)
                            .arg(difference.side)
-                     : ManagerWindow::tr("The DSKs are different: track %1: the sectors are not numbered alike")
+                     : ManagerWindow::tr("The discs differ: track %1: the sectors are not numbered alike")
                            .arg(difference.track);
     case tuxdsk::Difference::Bytes:
-        return sided ? ManagerWindow::tr("The DSKs are different: track %1, side %2, sector %3")
+        return sided ? ManagerWindow::tr("The discs differ: track %1, side %2, sector %3")
                            .arg(difference.track)
                            .arg(difference.side)
                            .arg(sector)
-                     : ManagerWindow::tr("The DSKs are different: track %1, sector %2").arg(difference.track).arg(sector);
+                     : ManagerWindow::tr("The discs differ: track %1, sector %2").arg(difference.track).arg(sector);
     }
     return {};
+}
+
+}  // namespace
+
+namespace {
+
+// A pictogram button of the window's own, with what it does as its tip.
+QToolButton* iconButton(Icon picture, const QString& tip, const char* name, bool toggle = false)
+{
+    auto* button = new QToolButton;
+    button->setObjectName(name);
+    setIcon(button, picture, toggle);
+    button->setIconSize(QSize(20, 20));
+    button->setAutoRaise(true);
+    button->setCheckable(toggle);
+    button->setToolTip(tip);
+    button->setAccessibleName(tip);
+    return button;
 }
 
 }  // namespace
@@ -66,15 +86,9 @@ ManagerWindow::ManagerWindow(tuxape::PluginHost* host, QWidget* parent)
     , preferences_(host ? host->dataFolder() : QString())
 {
     setObjectName("TuxDskWindow");
-    setWindowTitle(tr("TuxDSK – Disc Manager"));
+    // Its version in its title, for whoever reports what it does.
+    setWindowTitle(tr("TuxDSK %1 – Disc Manager").arg(QString::fromLatin1(tuxdsk::versionString())));
 
-    status_ = new QLabel;
-    status_->setObjectName("lStatus");
-    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    // However long what it says, the window stays the width it is.
-    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-
-    QWidget* options = createOptions();
     for (int index = 0; index < 2; ++index) {
         panes_[index] = new DiscPane(host_, &preferences_, &options_);
         panes_[index]->setObjectName(index == 0 ? "pnDiscA" : "pnDiscB");
@@ -82,108 +96,115 @@ ManagerWindow::ManagerWindow(tuxape::PluginHost* host, QWidget* parent)
         connect(panes_[index], &DiscPane::changed, this, &ManagerWindow::updateButtons);
     }
 
-    copyRight_ = pageButton(tr("Copy =>"), "bCopyRight");
-    copyLeft_ = pageButton(tr("Copy <="), "bCopyLeft");
-    swap_ = pageButton(tr("Swap"), "bSwap");
-    compare_ = pageButton(tr("Compare"), "bCompare");
-    compare_->setToolTip(tr("Compares the two files chosen, one on each disc, or else the two discs"));
-    connect(copyRight_, &QPushButton::clicked, this, [this] { copySelected(0); });
-    connect(copyLeft_, &QPushButton::clicked, this, [this] { copySelected(1); });
-    connect(swap_, &QPushButton::clicked, this, &ManagerWindow::swapDiscs);
-    connect(compare_, &QPushButton::clicked, this, [this] { prompts::inform(this, compare()); });
-    between_ = new QWidget;
+    // ---- Between the two discs ----
+    copyRight_ = iconButton(Icon::CopyRight, tr("Copy the files chosen to the disc on the right"), "bCopyRight");
+    copyLeft_ = iconButton(Icon::CopyLeft, tr("Copy the files chosen to the disc on the left"), "bCopyLeft");
+    swap_ = iconButton(Icon::Swap, tr("Swap the two discs"), "bSwap");
+    compare_ = iconButton(Icon::Compare, tr("Compare the two files chosen, one on each disc, or else the two discs"), "bCompare");
+    connect(copyRight_, &QToolButton::clicked, this, [this] { copySelected(0); });
+    connect(copyLeft_, &QToolButton::clicked, this, [this] { copySelected(1); });
+    connect(swap_, &QToolButton::clicked, this, &ManagerWindow::swapDiscs);
+    connect(compare_, &QToolButton::clicked, this, [this] { prompts::inform(this, compare()); });
+    between_ = new QFrame;
+    between_->setObjectName("wBetween");
     auto* middle = new QVBoxLayout(between_);
-    middle->setContentsMargins(0, 0, 0, 0);
+    middle->setContentsMargins(2, 0, 2, 0);
     middle->addStretch(1);
-    for (QPushButton* button : {copyRight_, copyLeft_, swap_, compare_})
+    for (QToolButton* button : {copyRight_, copyLeft_})
+        middle->addWidget(button);
+    middle->addSpacing(12);
+    for (QToolButton* button : {swap_, compare_})
         middle->addWidget(button);
     middle->addStretch(2);
 
-    QPushButton* about = pageButton(tr("About..."), "bAbout");
-    connect(about, &QPushButton::clicked, this, [this] {
+    // ---- Along the bottom ----
+    status_ = new QLabel;
+    status_->setObjectName("lStatus");
+    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // However long what it says, the window stays the width it is.
+    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    two_ = iconButton(Icon::TwoDiscs, tr("Two discs side by side, to copy files from one to the other and to compare them"),
+                      "bTwoDiscs", true);
+    connect(two_, &QToolButton::toggled, this, &ManagerWindow::setTwoDiscs);
+    QToolButton* settings = createSettings();
+    QToolButton* about = iconButton(Icon::About, tr("About TuxDSK, and its keys"), "bAbout");
+    connect(about, &QToolButton::clicked, this, [this] {
         AboutDialog dialog(this);
         dialog.exec();
     });
-    QPushButton* close = pageButton(tr("Close"), "bClose");
-    connect(close, &QPushButton::clicked, this, &QDialog::close);
 
     auto* discs = new QHBoxLayout;
+    discs->setSpacing(6);
     discs->addWidget(panes_[0], 1);
     discs->addWidget(between_);
     discs->addWidget(panes_[1], 1);
+    auto* line = new QFrame;
+    line->setFrameShape(QFrame::HLine);
+    line->setFrameShadow(QFrame::Sunken);
     auto* bottom = new QHBoxLayout;
     bottom->addWidget(status_, 1);
+    bottom->addWidget(two_);
+    bottom->addWidget(settings);
     bottom->addWidget(about);
-    bottom->addWidget(close);
     auto* layout = new QVBoxLayout(this);
-    layout->addWidget(options);
+    layout->setContentsMargins(8, 6, 8, 4);
+    layout->setSpacing(4);
     layout->addLayout(discs, 1);
+    layout->addWidget(line);
     layout->addLayout(bottom);
 
     readOptions();
     setTwoDiscs(preferences_.twoDiscs());
     updateButtons();
+    panes_[0]->setFocus();
 }
 
-QWidget* ManagerWindow::createOptions()
+// The settings, which are not changed often: a menu, by a cog.
+QToolButton* ManagerWindow::createSettings()
 {
-    auto* importBox = new QGroupBox(tr("Import:"));
-    auto* importLayout = new QHBoxLayout(importBox);
-    const QString labels[3] = {tr("&User choice"), tr("Force ASC&II"), tr("Force &BINARY")};
-    const char* names[3] = {"rbImportAsk", "rbImportAscii", "rbImportBinary"};
-    auto* importGroup = new QButtonGroup(this);
+    auto* menu = new QMenu(this);
+    menu->setObjectName("muSettings");
+    menu->setToolTipsVisible(true);
+    menu->addSection(tr("Files added from the computer"));
+    const QString labels[3] = {tr("Ask what each one is"), tr("Always as ASCII, without a header"),
+                               tr("Always as binary, with a header")};
+    const char* names[3] = {"acImportAsk", "acImportAscii", "acImportBinary"};
+    auto* group = new QActionGroup(this);
     for (int mode = 0; mode < 3; ++mode) {
-        import_[mode] = new QRadioButton(labels[mode]);
+        import_[mode] = menu->addAction(labels[mode]);
         import_[mode]->setObjectName(names[mode]);
-        importGroup->addButton(import_[mode], mode);
-        importLayout->addWidget(import_[mode]);
-        connect(import_[mode], &QRadioButton::toggled, this, &ManagerWindow::readOptions);
+        import_[mode]->setCheckable(true);
+        group->addAction(import_[mode]);
     }
     import_[qBound(0, preferences_.importMode(), 2)]->setChecked(true);
-
-    auto* exportBox = new QGroupBox(tr("Export:"));
-    auto* exportLayout = new QHBoxLayout(exportBox);
-    exportWith_ = new QRadioButton(tr("&With header"));
-    exportWith_->setObjectName("rbExportHeader");
-    exportWithout_ = new QRadioButton(tr("With&out header"));
-    exportWithout_->setObjectName("rbExportPlain");
-    (preferences_.exportHeader() ? exportWith_ : exportWithout_)->setChecked(true);
-    exportLayout->addWidget(exportWith_);
-    exportLayout->addWidget(exportWithout_);
-    connect(exportWith_, &QRadioButton::toggled, this, &ManagerWindow::readOptions);
-
-    clean_ = new QCheckBox(tr("Auto clean-up headers in AMSDOS format"));
-    clean_->setObjectName("ckClean");
-    clean_->setToolTip(tr("The bytes AMSDOS does not use in a header are made 0, in files added and in files exported"));
+    menu->addSection(tr("Files exported to the computer"));
+    exportHeader_ = menu->addAction(tr("Keep their AMSDOS header"));
+    exportHeader_->setObjectName("acExportHeader");
+    exportHeader_->setCheckable(true);
+    exportHeader_->setChecked(preferences_.exportHeader());
+    exportHeader_->setToolTip(tr("Without it, a file exported is its bytes alone"));
+    menu->addSection(tr("Headers and tracks"));
+    clean_ = menu->addAction(tr("Clean up AMSDOS headers"));
+    clean_->setObjectName("acCleanHeaders");
+    clean_->setCheckable(true);
     clean_->setChecked(preferences_.cleanHeaders());
-    moreTracks_ = new QCheckBox(tr("Allow more than 42 tracks"));
-    moreTracks_->setObjectName("ckMoreTracks");
-    moreTracks_->setToolTip(tr("Files may go on past the 42nd track, to block 255: a real drive may not read that far"));
+    clean_->setToolTip(tr("The bytes AMSDOS does not use in a header are made 0, in files added and in files exported"));
+    moreTracks_ = menu->addAction(tr("Allow files past the 42nd track"));
+    moreTracks_->setObjectName("acMoreTracks");
+    moreTracks_->setCheckable(true);
     moreTracks_->setChecked(preferences_.moreTracks());
-    two_ = new QCheckBox(tr("Use &two windows"));
-    two_->setObjectName("ckTwo");
-    two_->setToolTip(tr("A second disc beside the first, to copy files across and to compare"));
-    connect(clean_, &QCheckBox::toggled, this, &ManagerWindow::readOptions);
-    connect(moreTracks_, &QCheckBox::toggled, this, &ManagerWindow::readOptions);
-    connect(two_, &QCheckBox::toggled, this, &ManagerWindow::setTwoDiscs);
+    moreTracks_->setToolTip(tr("Files may go on to block 255, on up to 80 tracks: a real drive may not read that far"));
+    for (QAction* action : menu->actions())
+        connect(action, &QAction::toggled, this, &ManagerWindow::readOptions);
 
-    auto* checks = new QVBoxLayout;
-    checks->setSpacing(2);
-    checks->addWidget(clean_);
-    checks->addWidget(moreTracks_);
-    auto* piece = new QWidget;
-    auto* layout = new QHBoxLayout(piece);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(importBox);
-    layout->addWidget(exportBox);
-    layout->addLayout(checks);
-    layout->addStretch(1);
-    layout->addWidget(two_);
-    return piece;
+    QToolButton* button = iconButton(Icon::Settings, tr("Settings"), "bSettings");
+    button->setMenu(menu);
+    button->setPopupMode(QToolButton::InstantPopup);
+    return button;
 }
 
-// The choices as the controls have them: kept for the discs to work by,
-// and for the next time.
+// The choices as the menu has them: kept for the discs to work by, and
+// for the next time.
 void ManagerWindow::readOptions()
 {
     if (!moreTracks_)
@@ -191,7 +212,7 @@ void ManagerWindow::readOptions()
     for (int mode = 0; mode < 3; ++mode)
         if (import_[mode]->isChecked())
             options_.importMode = mode;
-    options_.exportHeader = exportWith_->isChecked();
+    options_.exportHeader = exportHeader_->isChecked();
     options_.cleanHeaders = clean_->isChecked();
     options_.moreTracks = moreTracks_->isChecked();
     preferences_.setImportMode(options_.importMode);
@@ -213,7 +234,7 @@ void ManagerWindow::setTwoDiscs(bool on)
     preferences_.setTwoDiscs(on);
     // Two discs take twice the room.
     if (!isVisible())
-        resize(on ? 1480 : 860, 660);
+        resize(on ? 1500 : 900, 640);
     updateButtons();
 }
 
@@ -233,7 +254,7 @@ int ManagerWindow::copySelected(int from)
     DiscPane* source = panes_[from];
     DiscPane* target = panes_[1 - from];
     if (!source->hasDisc() || !target->hasDisc()) {
-        prompts::problem(this, tr("No DSK loaded."));
+        prompts::problem(this, tr("There are not two discs: open or create the second one first."));
         return 0;
     }
     const int copied = target->putFiles(*source->disc(), source->selectedFiles());
@@ -250,18 +271,18 @@ void ManagerWindow::swapDiscs()
 QString ManagerWindow::compare()
 {
     if (!panes_[0]->hasDisc() || !panes_[1]->hasDisc())
-        return tr("No DSK loaded.");
+        return tr("There are not two discs: open or create the second one first.");
     const std::vector<tuxdsk::DiscFile> left = panes_[0]->selectedFiles();
     const std::vector<tuxdsk::DiscFile> right = panes_[1]->selectedFiles();
     QString found;
     if (left.size() == 1 && right.size() == 1) {
         const bool same = panes_[0]->disc()->read(left[0]) == panes_[1]->disc()->read(right[0]);
-        found = (same ? tr("Files %1 and %2 identical") : tr("Files %1 and %2 different"))
+        found = (same ? tr("%1 and %2 are identical.") : tr("%1 and %2 differ."))
                     .arg(QString::fromStdString(left[0].name), QString::fromStdString(right[0].name));
     } else {
         const std::optional<tuxdsk::Difference> difference =
             tuxdsk::firstDifference(panes_[0]->disc()->image(), panes_[1]->disc()->image());
-        found = difference ? differenceText(*difference) : tr("The DSKs are identical");
+        found = difference ? differenceText(*difference) : tr("The two discs are identical.");
     }
     setStatus(found);
     return found;
@@ -311,7 +332,7 @@ bool ManagerWindow::takeTiles(const tuxape::PluginTiles& tiles, QWidget* asker)
         if (!onDisc(name))
             break;
         const prompts::Answer answer =
-            prompts::ask(over, {dialog.windowTitle(), tr("File %1 already exists. Replace?").arg(name), false, QString()});
+            prompts::ask(over, {dialog.windowTitle(), tr("%1 is already on the disc. Replace it?").arg(name), false, QString()});
         if (answer == prompts::Answer::Cancel)
             return false;
         // No: another name is asked for.
@@ -335,7 +356,7 @@ bool ManagerWindow::takeTiles(const tuxape::PluginTiles& tiles, QWidget* asker)
         disc->newDisc();
     if (!disc->addBytes(name, content, replace))
         return false;
-    setStatus((made ? tr("A disc was made for %1: Save DSK writes it to a file.") : tr("%1 is on the disc: Save DSK writes it to its file."))
+    setStatus((made ? tr("A disc was made for %1: Save writes it to a file.") : tr("%1 is on the disc: Save writes it to its file."))
                   .arg(name));
     return true;
 }
@@ -347,7 +368,7 @@ bool ManagerWindow::takeFile(const QString& name, const std::vector<uint8_t>& co
     const bool there = disc->hasDisc() && disc->disc()->find(name.toStdString()).has_value();
     if (there && !replace) {
         const prompts::Answer answer =
-            prompts::ask(over, {windowTitle(), tr("File %1 already exists. Replace?").arg(name), false, QString()});
+            prompts::ask(over, {windowTitle(), tr("%1 is already on the disc. Replace it?").arg(name), false, QString()});
         if (answer != prompts::Answer::Yes)
             return false;
     }
@@ -357,7 +378,7 @@ bool ManagerWindow::takeFile(const QString& name, const std::vector<uint8_t>& co
         disc->newDisc();
     if (!disc->addBytes(name, content, there))
         return false;
-    setStatus((made ? tr("A disc was made for %1: Save DSK writes it to a file.") : tr("%1 is on the disc: Save DSK writes it to its file."))
+    setStatus((made ? tr("A disc was made for %1: Save writes it to a file.") : tr("%1 is on the disc: Save writes it to its file."))
                   .arg(name));
     return true;
 }
@@ -382,6 +403,13 @@ void ManagerWindow::closeEvent(QCloseEvent* event)
 void ManagerWindow::reject()
 {
     close();
+}
+
+void ManagerWindow::changeEvent(QEvent* event)
+{
+    QDialog::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange && compare_)
+        refreshIcons(this);
 }
 
 }  // namespace tuxdsk

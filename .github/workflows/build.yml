@@ -1,0 +1,63 @@
+# TuxDSK for Linux on ARM64 (Raspberry Pi 4, 400, 5, 500), built at each
+# push as TuxAPE's ARM64 version is: in Debian 12, with its Qt 6.4, the Qt
+# that TuxAPE for ARM64 carries, so that the plugin loads there. TuxAPE's
+# plugin SDK comes from its repository. The archive comes out unsigned: the
+# author signs it on their own computer, the secret key never being here.
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  linux-arm64:
+    name: linux-arm64
+    runs-on: ubuntu-24.04-arm
+    container: debian:12
+
+    steps:
+      - name: Tools and libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates build-essential cmake ninja-build \
+              pkg-config file qt6-base-dev qt6-base-dev-tools qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools \
+              libgl-dev libegl-dev libxkbcommon-dev
+
+      - uses: actions/checkout@v5
+        with:
+          path: TuxDSK
+
+      - uses: actions/checkout@v5
+        with:
+          repository: thomas-bressel/tux-ape
+          path: TuxAPE
+
+      - name: Configure
+        shell: bash
+        run: cmake -S TuxDSK -B build -G Ninja -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log; exit ${PIPESTATUS[0]}
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --parallel 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+
+      - name: Test
+        shell: bash
+        working-directory: build
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --output-on-failure 2>&1 | tee ../test.log; exit ${PIPESTATUS[0]}
+
+      - name: Report
+        if: failure()
+        shell: bash
+        run: |
+          for log in configure.log build.log test.log; do
+            [ -f "$log" ] || continue
+            { grep -E -i "error|failed|fatal|not found|undefined" "$log" || true; } | head -40 | \
+              while IFS= read -r line; do echo "::error title=$log::${line:0:900}"; done
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TuxDSK-linux-arm64
+          path: TuxDSK/dist/*.zip
